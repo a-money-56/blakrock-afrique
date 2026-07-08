@@ -1,0 +1,987 @@
+"use client";
+
+import { useState, useEffect, useRef } from "react";
+import { supabase } from "@/lib/supabase";
+
+// ============================================================
+// DONNEES DE DEMO
+// ============================================================
+const DEMO_TRANSACTIONS = [
+  { id: 1, date: "15 Juin 2026", type: "deposit",         montant: 250000, libelle: "Dépôt — MTN MoMo" },
+  { id: 2, date: "15 Juin 2026", type: "share_purchase",  montant: 200000, libelle: "Achat 1000 barils" },
+  { id: 3, date: "01 Juil 2026", type: "dividend_payout", montant: 3020,   libelle: "Dividende — Juin 2026" },
+  { id: 4, date: "10 Juil 2026", type: "deposit",         montant: 100000, libelle: "Dépôt — Orange Money" },
+  { id: 5, date: "10 Juil 2026", type: "share_purchase",  montant: 100000, libelle: "Achat 500 barils" },
+];
+
+const PACKS = [
+  { id: 1, nom: "Starter",  barils: 10,   prix: 2000,   revenu_jour: 20,    cycle: 30, total: 2600,   taux: "30%",  tirages: 1 },
+  { id: 2, nom: "Bronze",   barils: 50,   prix: 10000,  revenu_jour: 120,   cycle: 30, total: 13600,  taux: "36%",  tirages: 2 },
+  { id: 3, nom: "Silver",   barils: 100,  prix: 20000,  revenu_jour: 280,   cycle: 30, total: 28400,  taux: "42%",  tirages: 3 },
+  { id: 4, nom: "Gold",     barils: 500,  prix: 100000, revenu_jour: 1600,  cycle: 30, total: 148000, taux: "48%",  tirages: 5 },
+  { id: 5, nom: "Platinum", barils: 1000, prix: 200000, revenu_jour: 3600,  cycle: 30, total: 308000, taux: "54%",  tirages: 10 },
+];
+
+const TYPES = {
+  deposit:         { label: "Dépôt",     couleur: "#22c55e", signe: "+" },
+  withdrawal:      { label: "Retrait",   couleur: "#ef4444", signe: "−" },
+  share_purchase:  { label: "Achat",     couleur: "#f59e0b", signe: "−" },
+  dividend_payout: { label: "Dividende", couleur: "#22c55e", signe: "+" },
+};
+
+const fmt = (n) => Number(n || 0).toLocaleString("fr-FR");
+
+// ============================================================
+// COMPOSANT PRINCIPAL
+// ============================================================
+export default function Home() {
+  // État auth
+  const [user, setUser]           = useState(null);
+  const [profil, setProfil]       = useState(null);
+  const [solde, setSolde]         = useState(0);
+  const [barils, setBarils]       = useState(0);
+  const [totalBarils, setTotalBarils] = useState(1250450);
+  const [transactions, setTransactions] = useState([]);
+  const [soldeVisible, setSoldeVisible] = useState(true);
+
+  // Overlays : null | 'inscription' | 'connexion' | 'historique' | 'depot' | 'retrait' | 'acheter' | 'profil' | 'parrainage' | 'mdp' | 'ambassadeur'
+  const [overlay, setOverlay]     = useState(null);
+  const [popupLogo, setPopupLogo] = useState(false);
+
+  // Formulaires
+  const [fInscription, setFInscription] = useState({ email: "", telephone: "", motdepasse: "", motdepasse2: "" });
+  const [fConnexion, setFConnexion]     = useState({ email: "", motdepasse: "" });
+  const [fMdp, setFMdp]                 = useState({ email: "" });
+  const [fDepot, setFDepot]             = useState({ montant: "", moyen: "" });
+  const [fRetrait, setFRetrait]         = useState({ montant: "", moyen: "", numero: "" });
+  const [fAmbassadeur, setFAmbassadeur] = useState({ nom: "", anniversaire: "", sexe: "", pays: "", ville: "", photo: null, piece: null });
+
+  const [erreur, setErreur]       = useState("");
+  const [succes, setSucces]       = useState("");
+  const [chargement, setChargement] = useState(false);
+  const [etapeInscription, setEtapeInscription] = useState(1);
+
+  const logoRef = useRef(null);
+
+  // ── Auth au chargement (avec refresh automatique du token)
+  useEffect(() => {
+    const init = async () => {
+      // Forcer le refresh du token avant tout, pour éviter les tokens expirés
+      const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+
+      if (refreshError || !refreshData?.session) {
+        // Si refresh échoue (pas de session existante), essayer getSession simplement
+        const { data: { session: existing } } = await supabase.auth.getSession();
+        console.log("SESSION AU DEMARRAGE:", existing ? "OK - " + existing.user?.email : "NULLE");
+        if (existing?.user) chargerProfil(existing.user, existing.access_token);
+        return;
+      }
+
+      console.log("SESSION AU DEMARRAGE: OK - " + refreshData.session.user?.email);
+      chargerProfil(refreshData.session.user, refreshData.session.access_token);
+    };
+    init();
+
+    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+      console.log("AUTH EVENT:", event);
+      if (session) {
+        chargerProfil(session.user, session.access_token);
+      } else {
+        setUser(null); setProfil(null); setSolde(0); setBarils(0);
+        setTransactions([]);
+      }
+    });
+    return () => subscription.unsubscribe();
+  }, []);
+
+  // ── Fermer popup logo si clic ailleurs
+  useEffect(() => {
+    const fn = (e) => { if (logoRef.current && !logoRef.current.contains(e.target)) setPopupLogo(false); };
+    document.addEventListener("mousedown", fn);
+    return () => document.removeEventListener("mousedown", fn);
+  }, []);
+
+  // ── Bloquer scroll quand overlay ouvert
+  useEffect(() => {
+    document.body.style.overflow = overlay ? "hidden" : "";
+    return () => { document.body.style.overflow = ""; };
+  }, [overlay]);
+
+  // ── Escape ferme overlay
+  useEffect(() => {
+    const fn = (e) => { if (e.key === "Escape") fermer(); };
+    window.addEventListener("keydown", fn);
+    return () => window.removeEventListener("keydown", fn);
+  }, []);
+
+  const chargerProfil = async (u, token) => {
+    setUser(u);
+    if (!token) {
+      console.error("Pas de token disponible");
+      return;
+    }
+    console.log("Token reçu:", token.substring(0, 20) + "...");
+
+    const headers = {
+      'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      'Authorization': `Bearer ${token}`,
+      'Content-Type': 'application/json',
+    };
+    const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+    try {
+      // Profil
+      const pRes = await fetch(`${base}/profiles?select=*&id=eq.${u.id}`, { headers });
+      const pData = await pRes.json();
+      setProfil(Array.isArray(pData) ? pData[0] || null : null);
+
+      // Solde
+      const bRes = await fetch(`${base}/user_balances?select=balance&user_id=eq.${u.id}`, { headers });
+      const bData = await bRes.json();
+      setSolde(Array.isArray(bData) ? bData[0]?.balance || 0 : 0);
+
+      // Barils
+      const iRes = await fetch(`${base}/investments?select=units_held&user_id=eq.${u.id}`, { headers });
+      const iData = await iRes.json();
+      setBarils(Array.isArray(iData) ? iData.reduce((acc, i) => acc + Number(i.units_held), 0) : 0);
+
+      // Transactions
+      const tRes = await fetch(`${base}/transactions?select=*&user_id=eq.${u.id}&order=created_at.desc&limit=20`, { headers });
+      const tData = await tRes.json();
+      setTransactions(Array.isArray(tData) ? tData : []);
+
+    } catch (err) {
+      console.error("Erreur chargement données:", err);
+    }
+  };
+
+  const ouvrir = (type) => { setOverlay(type); setErreur(""); setSucces(""); };
+  const fermer = () => { setOverlay(null); setErreur(""); setSucces(""); };
+
+  // ── Inscription
+  const inscrire = async (e) => {
+    e.preventDefault();
+    setErreur("");
+
+    if (!fInscription.email) { setErreur("Email obligatoire."); return; }
+    if (!fInscription.motdepasse) { setErreur("Mot de passe obligatoire."); return; }
+    if (fInscription.motdepasse.length < 8) { setErreur("Mot de passe : minimum 8 caractères."); return; }
+    if (fInscription.motdepasse !== fInscription.motdepasse2) { setErreur("Les mots de passe ne correspondent pas."); return; }
+
+    setChargement(true);
+
+    const { data, error } = await supabase.auth.signUp({
+      email: fInscription.email,
+      password: fInscription.motdepasse,
+      options: {
+        data: {
+          phone_number: fInscription.telephone,
+        }
+      }
+    });
+
+    setChargement(false);
+
+    if (error) {
+      setErreur(error.message);
+      return;
+    }
+
+    setEtapeInscription(2);
+  };
+
+  // ── Connexion
+  const connecter = async (e) => {
+    e.preventDefault(); setErreur("");
+    if (!fConnexion.email || !fConnexion.motdepasse) { setErreur("Remplissez tous les champs."); return; }
+    setChargement(true);
+    const { error } = await supabase.auth.signInWithPassword({ email: fConnexion.email, password: fConnexion.motdepasse });
+    setChargement(false);
+    if (error) { setErreur("Email ou mot de passe incorrect."); return; }
+    fermer();
+  };
+
+  // ── Déconnexion
+  const deconnecter = async () => { await supabase.auth.signOut(); fermer(); };
+
+  // ── Mot de passe oublié
+  const resetMdp = async (e) => {
+    e.preventDefault(); setErreur("");
+    if (!fMdp.email) { setErreur("Entrez votre email."); return; }
+    setChargement(true);
+    const { error } = await supabase.auth.resetPasswordForEmail(fMdp.email, { redirectTo: window.location.origin });
+    setChargement(false);
+    if (error) { setErreur(error.message); return; }
+    setSucces("Email de réinitialisation envoyé !");
+  };
+
+  // ── Lien de parrainage
+  const lienParrainage = profil?.referral_code
+    ? `${typeof window !== "undefined" ? window.location.origin : ""}?ref=${profil.referral_code}`
+    : "";
+
+  const copierLien = () => {
+    navigator.clipboard.writeText(lienParrainage);
+    setSucces("Lien copié !");
+    setTimeout(() => setSucces(""), 2000);
+  };
+
+  // ── Initier un paiement (avec refresh du token juste avant l'appel)
+  const initierPaiement = async () => {
+    setErreur("");
+    if (!fDepot.montant || !fDepot.moyen) {
+      setErreur("Remplissez tous les champs.");
+      return;
+    }
+    if (Number(fDepot.montant) < 2000) {
+      setErreur("Montant minimum : 2 000 FCFA.");
+      return;
+    }
+
+    setChargement(true);
+
+    try {
+      // Forcer le refresh du token JUSTE AVANT l'appel, pour éviter un token expiré
+      const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+
+      const token = refreshData?.session?.access_token;
+
+      if (refreshError || !token) {
+        setErreur("Session expirée. Veuillez vous reconnecter.");
+        setChargement(false);
+        fermer();
+        setTimeout(() => ouvrir("connexion"), 100);
+        return;
+      }
+
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/initiate-payment`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`,
+            "apikey": process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+          },
+          body: JSON.stringify({
+            amount: Number(fDepot.montant),
+            currency: "XOF",
+            description: `Dépôt BlakRock — ${fDepot.moyen}`,
+          }),
+        }
+      );
+
+      const data = await response.json();
+      console.log("Réponse Edge Function:", data);
+
+      if (!response.ok || data.error) {
+        setErreur(data.error || "Erreur lors de l'initiation du paiement.");
+        setChargement(false);
+        return;
+      }
+
+      window.open(data.payment_url, "_blank");
+      setSucces("Redirection vers la page de paiement...");
+
+    } catch (err) {
+      console.error("Erreur réseau:", err);
+      setErreur("Erreur réseau. Réessayez.");
+    }
+
+    setChargement(false);
+  };
+
+  return (
+    <>
+      <link rel="preconnect" href="https://fonts.googleapis.com" />
+      <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
+      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700;800;900&display=swap" rel="stylesheet" />
+
+      <style>{`
+        :root {
+          --bg: #F2F2F7;
+          --blanc: #FFFFFF;
+          --noir: #111111;
+          --gris: #8E8E93;
+          --gris-clair: #E5E5EA;
+          --or: #F0A500;
+          --or-pale: #F7C94B;
+          --vert: #22c55e;
+          --rouge: #ef4444;
+          --ombre: 0 4px 24px rgba(0,0,0,0.08);
+          --ombre-lg: 0 8px 40px rgba(0,0,0,0.14);
+          --font: 'Inter', system-ui, sans-serif;
+        }
+        *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+        html { scroll-behavior: smooth; }
+        body { font-family: var(--font); background: var(--bg); color: var(--noir); -webkit-font-smoothing: antialiased; min-height: 100vh; }
+        button { font-family: var(--font); cursor: pointer; }
+        a { color: inherit; text-decoration: none; }
+        input, select { font-family: var(--font); }
+
+        /* ── HEADER ── */
+        .header {
+          position: fixed; top: 0; left: 0; right: 0; z-index: 50;
+          display: flex; align-items: center; justify-content: space-between;
+          padding: 1rem 2rem;
+          background: var(--blanc);
+          border-bottom: 1px solid var(--gris-clair);
+        }
+        .logo-btn {
+          background: none; border: none; cursor: pointer;
+          font-size: 1.5rem; font-weight: 800; letter-spacing: -.03em;
+          color: var(--noir); padding: 0; position: relative;
+        }
+        .logo-btn span { color: var(--or); }
+        .logo-popup {
+          position: absolute; top: calc(100% + .75rem); left: 0;
+          background: var(--blanc); border-radius: 12px;
+          box-shadow: var(--ombre-lg); padding: 1.25rem 1.5rem;
+          min-width: 220px; z-index: 200;
+          border: 1px solid var(--gris-clair);
+          text-align: left;
+        }
+        .logo-popup-item { display: flex; align-items: center; gap: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--gris-clair); }
+        .logo-popup-item:last-child { border-bottom: none; }
+        .logo-popup-item .lbl { font-size: .75rem; color: var(--gris); font-weight: 500; }
+        .logo-popup-item .val { font-size: 1rem; font-weight: 700; color: var(--noir); }
+        .drop-icon { font-size: 1.4rem; }
+
+        .header-r { display: flex; align-items: center; gap: 1rem; }
+        .btn-auth {
+          background: none; border: 1px solid var(--gris-clair);
+          padding: .5rem 1.25rem; font-size: .875rem; font-weight: 500;
+          color: var(--noir); border-radius: 8px; transition: background .15s;
+        }
+        .btn-auth:hover { background: var(--gris-clair); }
+        .btn-auth.or { background: var(--or); border-color: var(--or); color: var(--blanc); font-weight: 600; }
+        .btn-auth.or:hover { background: var(--or-pale); border-color: var(--or-pale); }
+
+        /* Icône profil */
+        .profil-btn {
+          width: 2.5rem; height: 2.5rem; border-radius: 50%;
+          background: var(--gris-clair); border: none;
+          display: flex; align-items: center; justify-content: center;
+          font-size: 1.1rem; position: relative; transition: background .15s;
+        }
+        .profil-btn:hover { background: #D1D1D6; }
+        .profil-dot {
+          position: absolute; bottom: 2px; right: 2px;
+          width: 10px; height: 10px; border-radius: 50%;
+          background: var(--vert); border: 2px solid var(--blanc);
+        }
+
+        /* ── MAIN ── */
+        .main {
+          min-height: 100vh;
+          display: flex; flex-direction: column; align-items: center; justify-content: center;
+          padding: 6rem 1.5rem 2rem;
+        }
+
+        /* ── CARTE CENTRALE ── */
+        .carte-centrale {
+          background: var(--blanc); border-radius: 20px;
+          box-shadow: var(--ombre-lg); padding: 3.5rem 3rem;
+          width: 100%; max-width: 700px; text-align: center;
+          position: relative;
+        }
+        .solde-label {
+          font-size: .75rem; font-weight: 600; color: var(--gris);
+          letter-spacing: .12em; text-transform: uppercase;
+          display: flex; align-items: center; justify-content: center; gap: .5rem;
+          margin-bottom: 1rem;
+        }
+        .oeil-btn { background: none; border: none; font-size: 1rem; color: var(--gris); cursor: pointer; padding: 0; }
+        .solde-val {
+          font-size: clamp(2.8rem, 7vw, 5rem); font-weight: 900;
+          color: var(--noir); letter-spacing: -.03em;
+          line-height: 1; margin-bottom: .25rem;
+          cursor: pointer; transition: opacity .2s;
+          display: flex; align-items: baseline; justify-content: center; gap: .75rem;
+        }
+        .solde-val:hover { opacity: .75; }
+        .solde-devise { font-size: clamp(1.5rem, 4vw, 2.8rem); font-weight: 700; color: var(--gris); }
+        .solde-hint {
+          display: flex; align-items: center; justify-content: center; gap: .75rem;
+          font-size: .8125rem; color: var(--gris); margin: 1.5rem 0 0;
+        }
+        .hint-line { flex: 1; height: 1px; background: var(--or); opacity: .4; max-width: 80px; }
+        .hint-chevron { display: block; text-align: center; color: var(--gris); font-size: .75rem; margin-top: .5rem; }
+
+        /* Boutons actions */
+        .actions { display: flex; gap: 1rem; justify-content: center; margin: 2.5rem 0 0; flex-wrap: wrap; }
+        .action-btn {
+          display: flex; align-items: center; gap: .6rem;
+          padding: 1rem 2.5rem; font-size: .9375rem; font-weight: 700;
+          border-radius: 10px; border: none; transition: all .15s;
+          letter-spacing: .04em; text-transform: uppercase;
+        }
+        .action-btn.depot { background: var(--or); color: var(--blanc); }
+        .action-btn.depot:hover { background: var(--or-pale); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(240,165,0,.3); }
+        .action-btn.retrait { background: var(--blanc); color: var(--noir); border: 1.5px solid var(--gris-clair); }
+        .action-btn.retrait:hover { border-color: var(--noir); transform: translateY(-1px); }
+        .action-btn.acheter { background: var(--noir); color: var(--blanc); }
+        .action-btn.acheter:hover { background: #333; transform: translateY(-1px); }
+
+        /* ── FOOTER PAIEMENTS ── */
+        .footer-pay {
+          margin-top: 3rem; text-align: center;
+          width: 100%; max-width: 700px;
+        }
+        .footer-pay p { font-size: .8rem; color: var(--gris); font-weight: 500; margin-bottom: 1rem; letter-spacing: .06em; text-transform: uppercase; }
+        .pay-logos { display: flex; align-items: center; justify-content: center; gap: 2rem; flex-wrap: wrap; }
+        .pay-logo { display: flex; align-items: center; gap: .4rem; font-size: .9rem; font-weight: 700; }
+        .pay-logo .ico { width: 2rem; height: 2rem; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; }
+        .momo-color { color: #F0A500; }
+        .om-color { color: #FF6600; }
+        .wave-color { color: #1E3A5F; }
+        .pp-color { color: #003087; }
+
+        .footer-copy { font-size: .75rem; color: var(--gris); margin-top: 2rem; text-align: center; }
+
+        /* ══════════════════════════════════════════
+           SYSTÈME D'OVERLAY
+        ══════════════════════════════════════════ */
+        .ov-fond {
+          position: fixed; inset: 0; z-index: 300;
+          background: rgba(0,0,0,.5);
+          backdrop-filter: blur(4px);
+          display: flex; align-items: center; justify-content: center;
+          padding: 1.5rem;
+          animation: fadeIn .18s ease;
+        }
+        @keyframes fadeIn { from{opacity:0} to{opacity:1} }
+
+        .ov-box {
+          background: var(--blanc); border-radius: 16px;
+          box-shadow: var(--ombre-lg);
+          width: 100%; max-width: 460px;
+          padding: 2.5rem; position: relative;
+          animation: slideUp .22s ease;
+          max-height: 90vh; overflow-y: auto;
+        }
+        .ov-box.large { max-width: 900px; }
+        .ov-box.profil-box { max-width: 340px; padding: 1.75rem; }
+        @keyframes slideUp { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:none} }
+
+        .ov-close {
+          position: absolute; top: 1.25rem; right: 1.25rem;
+          background: var(--gris-clair); border: none;
+          width: 2rem; height: 2rem; border-radius: 50%;
+          font-size: .9rem; color: var(--gris);
+          display: flex; align-items: center; justify-content: center;
+          transition: background .15s;
+        }
+        .ov-close:hover { background: #D1D1D6; color: var(--noir); }
+
+        /* Titres overlay */
+        .ov-logo { font-size: 1.1rem; font-weight: 800; letter-spacing: -.02em; margin-bottom: 1.75rem; display: block; }
+        .ov-logo span { color: var(--or); }
+        .ov-h { font-size: 1.5rem; font-weight: 800; margin-bottom: .35rem; letter-spacing: -.02em; }
+        .ov-sub { font-size: .875rem; color: var(--gris); margin-bottom: 1.75rem; }
+        .ov-sub button { background: none; border: none; color: var(--or); font-size: .875rem; font-weight: 600; padding: 0; }
+
+        /* Formulaire */
+        .of { display: flex; flex-direction: column; gap: .9rem; }
+        .oc { display: flex; flex-direction: column; gap: .35rem; }
+        .oc label { font-size: .72rem; font-weight: 600; color: var(--gris); letter-spacing: .08em; text-transform: uppercase; }
+        .oc input, .oc select, .oc textarea {
+          background: var(--bg); border: 1.5px solid var(--gris-clair);
+          color: var(--noir); padding: .8rem 1rem; border-radius: 8px;
+          font-size: .9375rem; outline: none; transition: border-color .15s; width: 100%;
+          appearance: none;
+        }
+        .oc input::placeholder, .oc textarea::placeholder { color: #B0B0B8; }
+        .oc input:focus, .oc select:focus, .oc textarea:focus { border-color: var(--or); }
+
+        /* Messages */
+        .o-err { background: #FEF2F2; border: 1px solid #FECACA; color: var(--rouge); padding: .75rem 1rem; border-radius: 8px; font-size: .875rem; }
+        .o-ok-msg { background: #F0FDF4; border: 1px solid #BBF7D0; color: #16a34a; padding: .75rem 1rem; border-radius: 8px; font-size: .875rem; }
+
+        /* Bouton principal overlay */
+        .obtn {
+          background: var(--or); color: var(--blanc);
+          padding: .9rem; font-weight: 700; font-size: .9375rem;
+          border: none; border-radius: 8px; width: 100%;
+          transition: background .15s; margin-top: .25rem;
+          display: flex; align-items: center; justify-content: center; gap: .5rem;
+        }
+        .obtn:hover:not(:disabled) { background: var(--or-pale); }
+        .obtn:disabled { opacity: .6; cursor: not-allowed; }
+        .obtn.noir { background: var(--noir); }
+        .obtn.noir:hover:not(:disabled) { background: #333; }
+
+        /* Spinner */
+        @keyframes spin { to{transform:rotate(360deg)} }
+        .spin { width:1rem;height:1rem;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite; }
+
+        /* Mention */
+        .omention { font-size:.72rem;color:var(--gris);line-height:1.6;margin-top:.25rem; }
+        .omention a { color:var(--or);cursor:pointer; }
+
+        /* ── PROFIL OVERLAY ── */
+        .profil-user { display:flex;flex-direction:column;gap:.2rem;padding-bottom:1rem;margin-bottom:1rem;border-bottom:1px solid var(--gris-clair); }
+        .profil-nom { font-size:1rem;font-weight:700; }
+        .profil-info { font-size:.8125rem;color:var(--gris); }
+        .profil-menu { display:flex;flex-direction:column;gap:.25rem; }
+        .profil-item {
+          display:flex;align-items:center;gap:.75rem;
+          padding:.7rem .5rem;border-radius:8px;background:none;border:none;
+          font-size:.875rem;color:var(--noir);transition:background .15s;width:100%;text-align:left;
+        }
+        .profil-item:hover { background:var(--bg); }
+        .profil-item.rouge { color:var(--rouge); }
+        .profil-item .pi { width:1.5rem;text-align:center;font-size:1rem; }
+
+        /* ── HISTORIQUE ── */
+        .hist-table { width:100%;border-collapse:collapse;margin-top:.5rem; }
+        .hist-table th { font-size:.7rem;font-weight:600;color:var(--gris);text-transform:uppercase;letter-spacing:.08em;padding:.6rem .75rem;text-align:left;border-bottom:1px solid var(--gris-clair); }
+        .hist-table td { padding:.8rem .75rem;font-size:.875rem;border-bottom:1px solid var(--gris-clair); }
+        .hist-table tr:last-child td { border-bottom:none; }
+        .badge { font-size:.7rem;font-weight:600;padding:.2rem .6rem;border-radius:99px;display:inline-block; }
+        .td-amt { font-weight:700;text-align:right; }
+
+        /* ── TABLEAU TARIFAIRE ── */
+        .packs-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1rem;margin-top:1rem; }
+        .pack-card {
+          background:var(--bg);border-radius:12px;padding:1.25rem;
+          border:2px solid transparent;transition:all .2s;text-align:center;
+          cursor:pointer;
+        }
+        .pack-card:hover,.pack-card.selected { border-color:var(--or);background:var(--blanc);box-shadow:var(--ombre); }
+        .pack-nom { font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--gris);margin-bottom:.5rem; }
+        .pack-barils { font-size:1.5rem;font-weight:900;color:var(--noir);margin-bottom:.2rem; }
+        .pack-barils span { font-size:.875rem;font-weight:500;color:var(--gris); }
+        .pack-prix { font-size:.9rem;font-weight:700;color:var(--or);margin-bottom:.75rem; }
+        .pack-details { font-size:.75rem;color:var(--gris);display:flex;flex-direction:column;gap:.2rem; }
+        .pack-details span { display:flex;justify-content:space-between; }
+        .pack-details strong { color:var(--noir); }
+        .pack-acheter { background:var(--or);color:var(--blanc);border:none;border-radius:8px;padding:.6rem 1rem;font-weight:700;font-size:.8rem;width:100%;margin-top:.75rem;transition:background .15s; }
+        .pack-acheter:hover { background:var(--or-pale); }
+
+        /* ── MOYENS PAIEMENT ── */
+        .moyens-grid { display:grid;grid-template-columns:repeat(2,1fr);gap:.75rem;margin-top:.5rem; }
+        .moyen-btn {
+          display:flex;align-items:center;gap:.75rem;
+          padding:1rem;border-radius:10px;border:1.5px solid var(--gris-clair);
+          background:var(--blanc);transition:all .15s;font-size:.875rem;font-weight:600;
+        }
+        .moyen-btn:hover,.moyen-btn.selected { border-color:var(--or);background:#FFFBF0; }
+        .moyen-ico { font-size:1.5rem; }
+
+        /* ── LIEN PARRAINAGE ── */
+        .parrainage-lien {
+          background:var(--bg);border:1.5px solid var(--gris-clair);
+          border-radius:8px;padding:.8rem 1rem;
+          font-size:.8125rem;color:var(--gris);
+          word-break:break-all;margin:1rem 0;
+          font-family:monospace;
+        }
+
+        /* ── AMBASSADEUR ── */
+        .of-row { display:grid;grid-template-columns:1fr 1fr;gap:.9rem; }
+        .upload-zone {
+          border:1.5px dashed var(--gris-clair);border-radius:8px;
+          padding:1.5rem;text-align:center;cursor:pointer;
+          transition:border-color .15s;background:var(--bg);
+        }
+        .upload-zone:hover { border-color:var(--or); }
+        .upload-ico { font-size:1.5rem;margin-bottom:.4rem; }
+        .upload-lbl { font-size:.8rem;color:var(--gris); }
+
+        /* ── CONFIRMATION ── */
+        .o-confirm { display:flex;flex-direction:column;align-items:flex-start;gap:1rem; }
+        .check-cercle { width:3rem;height:3rem;border-radius:50%;background:#F0FDF4;border:2px solid var(--vert);display:flex;align-items:center;justify-content:center;color:var(--vert);font-size:1.2rem; }
+
+        /* ── RESPONSIVE ── */
+        @media(max-width:600px){
+          .header { padding:1rem; }
+          .carte-centrale { padding:2.5rem 1.5rem; border-radius:16px; }
+          .actions { flex-direction:column; }
+          .action-btn { width:100%;justify-content:center; }
+          .packs-grid { grid-template-columns:1fr 1fr; }
+          .of-row { grid-template-columns:1fr; }
+          .ov-box { padding:2rem 1.25rem; }
+          .moyens-grid { grid-template-columns:1fr; }
+        }
+      `}</style>
+
+      {/* ════════════════════════════════════════
+          OVERLAYS
+      ════════════════════════════════════════ */}
+      {overlay && (
+        <div className="ov-fond" onClick={(e) => { if (e.target === e.currentTarget) fermer(); }}>
+
+          {/* ── INSCRIPTION ── */}
+          {overlay === "inscription" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              {etapeInscription === 1 ? (
+                <>
+                  <h2 className="ov-h">Créer un compte</h2>
+                  <p className="ov-sub">Déjà inscrit ? <button onClick={() => { setEtapeInscription(1); ouvrir("connexion"); }}>Se connecter</button></p>
+                  <form className="of" onSubmit={inscrire}>
+                    <div className="oc"><label>Email *</label><input type="email" placeholder="vous@exemple.com" value={fInscription.email} onChange={e => setFInscription({...fInscription, email: e.target.value})} /></div>
+                    <div className="oc"><label>Téléphone</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} /></div>
+                    <div className="oc"><label>Mot de passe *</label><input type="password" placeholder="Minimum 8 caractères" value={fInscription.motdepasse || ""} onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})} /></div>
+                    <div className="oc"><label>Confirmer le mot de passe *</label><input type="password" placeholder="Répétez le mot de passe" value={fInscription.motdepasse2 || ""} onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})} /></div>
+                    {erreur && <div className="o-err">{erreur}</div>}
+                    <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Créer mon compte →"}</button>
+                    <p className="omention">En créant un compte, vous acceptez nos <a>Conditions d&apos;utilisation</a>.</p>
+                  </form>
+                </>
+              ) : (
+                <div className="o-confirm">
+                  <div className="check-cercle">✓</div>
+                  <h2 className="ov-h">Vérifiez votre email !</h2>
+                  <p style={{color:"var(--gris)",fontSize:".9rem",lineHeight:1.7}}>Un lien de confirmation a été envoyé à <strong style={{color:"var(--noir)"}}>{fInscription.email}</strong>. Cliquez sur ce lien pour activer votre compte.</p>
+                  <button className="obtn" onClick={fermer}>Fermer</button>
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* ── CONNEXION ── */}
+          {overlay === "connexion" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Se connecter</h2>
+              <p className="ov-sub">Pas de compte ? <button onClick={() => ouvrir("inscription")}>Créer un compte</button></p>
+              <form className="of" onSubmit={connecter}>
+                <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fConnexion.email} onChange={e => setFConnexion({...fConnexion, email: e.target.value})} /></div>
+                <div className="oc"><label>Mot de passe</label><input type="password" placeholder="••••••••" value={fConnexion.motdepasse} onChange={e => setFConnexion({...fConnexion, motdepasse: e.target.value})} /></div>
+                {erreur && <div className="o-err">{erreur}</div>}
+                <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Se connecter →"}</button>
+                <p className="omention"><a onClick={() => ouvrir("mdp")}>Mot de passe oublié ?</a></p>
+              </form>
+            </div>
+          )}
+
+          {/* ── MOT DE PASSE OUBLIÉ ── */}
+          {overlay === "mdp" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Changer le mot de passe</h2>
+              <p className="ov-sub">Entrez votre email pour recevoir un lien de réinitialisation.</p>
+              <form className="of" onSubmit={resetMdp}>
+                <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fMdp.email} onChange={e => setFMdp({email: e.target.value})} /></div>
+                {erreur && <div className="o-err">{erreur}</div>}
+                {succes && <div className="o-ok-msg">{succes}</div>}
+                <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Envoyer le lien →"}</button>
+              </form>
+            </div>
+          )}
+
+          {/* ── PROFIL ── */}
+          {overlay === "profil" && (
+            <div className="ov-box profil-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <div className="profil-user">
+                <span className="profil-nom">{profil?.full_name || "Utilisateur"}</span>
+                <span className="profil-info">{user?.email}</span>
+                <span className="profil-info">{profil?.phone_number || "—"}</span>
+              </div>
+              <div className="profil-menu">
+                <button className="profil-item" onClick={() => ouvrir("parrainage")}><span className="pi">📌</span> Lien de parrainage</button>
+                <button className="profil-item" onClick={() => ouvrir("mdp")}><span className="pi">🔒</span> Changer mot de passe</button>
+                <button className="profil-item"><span className="pi">➕</span> Ajouter un compte</button>
+                <button className="profil-item"><span className="pi">📋</span> Documentation</button>
+                <button className="profil-item" onClick={() => ouvrir("ambassadeur")}><span className="pi">🏆</span> Ambassadeur</button>
+                <button className="profil-item rouge" onClick={deconnecter}><span className="pi">↩</span> Déconnexion</button>
+              </div>
+            </div>
+          )}
+
+          {/* ── PARRAINAGE ── */}
+          {overlay === "parrainage" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Votre lien de parrainage</h2>
+              <p className="ov-sub" style={{marginBottom:0}}>Partagez ce lien. Chaque inscription via votre lien vous rapporte des récompenses.</p>
+              <div className="parrainage-lien">{lienParrainage || "Chargement..."}</div>
+              {succes && <div className="o-ok-msg" style={{marginBottom:"1rem"}}>{succes}</div>}
+              <button className="obtn" onClick={copierLien}>📋 Copier le lien</button>
+            </div>
+          )}
+
+          {/* ── HISTORIQUE ── */}
+          {overlay === "historique" && (
+            <div className="ov-box large">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <h2 className="ov-h" style={{marginBottom:"1.5rem"}}>Historique des transactions</h2>
+              <div style={{overflowX:"auto"}}>
+                <table className="hist-table">
+                  <thead><tr><th>Date</th><th>Description</th><th>Type</th><th style={{textAlign:"right"}}>Montant</th></tr></thead>
+                  <tbody>
+                    {!user ? (
+                      DEMO_TRANSACTIONS.map(t => {
+                        const type = TYPES[t.type] || TYPES.deposit;
+                        return (
+                          <tr key={t.id}>
+                            <td style={{color:"var(--gris)",fontSize:".8rem"}}>{t.date}</td>
+                            <td>{t.libelle}</td>
+                            <td><span className="badge" style={{background:type.couleur+"18",color:type.couleur}}>{type.label}</span></td>
+                            <td className="td-amt" style={{color:type.signe==="+"?"var(--vert)":"var(--noir)"}}>{type.signe}{fmt(t.montant)} FCFA</td>
+                          </tr>
+                        );
+                      })
+                    ) : transactions.length === 0 ? (
+                      <tr><td colSpan="4" style={{textAlign:"center",color:"var(--gris)",padding:"2rem"}}>Aucune transaction pour le moment.</td></tr>
+                    ) : (
+                      transactions.map(t => {
+                        const type = TYPES[t.type] || TYPES.deposit;
+                        return (
+                          <tr key={t.id}>
+                            <td style={{color:"var(--gris)",fontSize:".8rem"}}>{new Date(t.created_at).toLocaleDateString("fr-FR")}</td>
+                            <td>{t.description || "—"}</td>
+                            <td><span className="badge" style={{background:type.couleur+"18",color:type.couleur}}>{type.label}</span></td>
+                            <td className="td-amt" style={{color:type.signe==="+"?"var(--vert)":"var(--noir)"}}>{type.signe}{fmt(t.amount)} FCFA</td>
+                          </tr>
+                        );
+                      })
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* ── DÉPÔT ── */}
+          {overlay === "depot" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Dépôt</h2>
+              <p className="ov-sub">Choisissez votre moyen de paiement</p>
+              <div className="of">
+                <div className="oc"><label>Montant (FCFA)</label><input type="number" placeholder="Ex: 10 000" min="2000" value={fDepot.montant} onChange={e => setFDepot({...fDepot, montant: e.target.value})} /></div>
+                <div className="moyens-grid">
+                  {[
+                    {id:"momo",   ico:"📱", nom:"MTN MoMo"},
+                    {id:"om",     ico:"🟠", nom:"Orange Money"},
+                    {id:"wave",   ico:"🌊", nom:"Wave"},
+                    {id:"paypal", ico:"💙", nom:"PayPal"},
+                  ].map(m => (
+                    <button key={m.id} className={`moyen-btn ${fDepot.moyen===m.id?"selected":""}`} onClick={() => setFDepot({...fDepot, moyen: m.id})}>
+                      <span className="moyen-ico">{m.ico}</span>{m.nom}
+                    </button>
+                  ))}
+                </div>
+                {erreur && <div className="o-err">{erreur}</div>}
+                <button className="obtn" onClick={initierPaiement} disabled={chargement}>
+                  {chargement ? <span className="spin" /> : "Procéder au paiement →"}
+                </button>
+                {succes && <div className="o-ok-msg">{succes}</div>}
+              </div>
+            </div>
+          )}
+
+          {/* ── RETRAIT ── */}
+          {overlay === "retrait" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Retrait</h2>
+              <p className="ov-sub">Solde disponible : <strong>{fmt(solde)} FCFA</strong></p>
+              <div className="of">
+                <div className="oc"><label>Montant (FCFA)</label><input type="number" placeholder="Ex: 5 000" min="1000" max={solde} value={fRetrait.montant} onChange={e => setFRetrait({...fRetrait, montant: e.target.value})} /></div>
+                <div className="oc"><label>Numéro de réception</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fRetrait.numero} onChange={e => setFRetrait({...fRetrait, numero: e.target.value})} /></div>
+                <div className="moyens-grid">
+                  {[
+                    {id:"momo", ico:"📱", nom:"MTN MoMo"},
+                    {id:"om",   ico:"🟠", nom:"Orange Money"},
+                    {id:"wave", ico:"🌊", nom:"Wave"},
+                    {id:"bank", ico:"🏦", nom:"Virement"},
+                  ].map(m => (
+                    <button key={m.id} className={`moyen-btn ${fRetrait.moyen===m.id?"selected":""}`} onClick={() => setFRetrait({...fRetrait, moyen: m.id})}>
+                      <span className="moyen-ico">{m.ico}</span>{m.nom}
+                    </button>
+                  ))}
+                </div>
+                {erreur && <div className="o-err">{erreur}</div>}
+                {succes && <div className="o-ok-msg">{succes}</div>}
+                <button className="obtn noir" onClick={() => { if(!fRetrait.montant||!fRetrait.moyen||!fRetrait.numero){setErreur("Remplissez tous les champs.");return;} setSucces("Retrait en cours de traitement."); }}>
+                  Confirmer le retrait →
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* ── ACHETER (Tableau tarifaire) ── */}
+          {overlay === "acheter" && (
+            <div className="ov-box large">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <h2 className="ov-h">Acheter des barils</h2>
+              <p className="ov-sub" style={{marginBottom:"1.5rem"}}>1 baril = 1 action Dangote = 200 FCFA · Minimum 10 barils</p>
+              <div className="packs-grid">
+                {PACKS.map(pack => (
+                  <div key={pack.id} className="pack-card">
+                    <p className="pack-nom">{pack.nom}</p>
+                    <p className="pack-barils">{pack.barils} <span>barils</span></p>
+                    <p className="pack-prix">{fmt(pack.prix)} FCFA</p>
+                    <div className="pack-details">
+                      <span><span>Revenu/jour</span><strong>{fmt(pack.revenu_jour)} F</strong></span>
+                      <span><span>Cycle</span><strong>{pack.cycle} jours</strong></span>
+                      <span><span>Total</span><strong>{fmt(pack.total)} F</strong></span>
+                      <span><span>Taux</span><strong>{pack.taux}</strong></span>
+                      <span><span>Tirages</span><strong>{pack.tirages}</strong></span>
+                    </div>
+                    <button className="pack-acheter" onClick={() => { ouvrir("depot"); setFDepot({montant: pack.prix.toString(), moyen: ""}); }}>
+                      Acheter →
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+
+          {/* ── AMBASSADEUR ── */}
+          {overlay === "ambassadeur" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Programme Ambassadeur</h2>
+              <p className="ov-sub">Concours d&apos;égéries — 2 sélectionnés par pays · 5 pays</p>
+              <form className="of" onSubmit={e => { e.preventDefault(); setSucces("Inscription reçue ! Un email de confirmation vous sera envoyé."); }}>
+                <div className="of-row">
+                  <div className="oc"><label>Nom complet *</label><input placeholder="Jean Dupont" value={fAmbassadeur.nom} onChange={e => setFAmbassadeur({...fAmbassadeur, nom: e.target.value})} /></div>
+                  <div className="oc"><label>Date de naissance *</label><input type="date" value={fAmbassadeur.anniversaire} onChange={e => setFAmbassadeur({...fAmbassadeur, anniversaire: e.target.value})} /></div>
+                </div>
+                <div className="of-row">
+                  <div className="oc"><label>Sexe *</label>
+                    <select value={fAmbassadeur.sexe} onChange={e => setFAmbassadeur({...fAmbassadeur, sexe: e.target.value})}>
+                      <option value="">Sélectionner</option>
+                      <option>Homme</option><option>Femme</option>
+                    </select>
+                  </div>
+                  <div className="oc"><label>Pays *</label>
+                    <select value={fAmbassadeur.pays} onChange={e => setFAmbassadeur({...fAmbassadeur, pays: e.target.value})}>
+                      <option value="">Sélectionner</option>
+                      <option>🇨🇲 Cameroun</option><option>🇸🇳 Sénégal</option>
+                      <option>🇨🇮 Côte d&apos;Ivoire</option><option>🇬🇭 Ghana</option><option>🇳🇬 Nigeria</option>
+                    </select>
+                  </div>
+                </div>
+                <div className="oc"><label>Ville *</label><input placeholder="Douala, Dakar..." value={fAmbassadeur.ville} onChange={e => setFAmbassadeur({...fAmbassadeur, ville: e.target.value})} /></div>
+                <div className="upload-zone"><div className="upload-ico">📷</div><p className="upload-lbl">Photo de profil<br/><span style={{fontSize:".72rem",opacity:.7}}>JPG ou PNG · Max 5 Mo</span></p></div>
+                <div className="upload-zone"><div className="upload-ico">📄</div><p className="upload-lbl">Pièce d&apos;identité<br/><span style={{fontSize:".72rem",opacity:.7}}>CNI, Passeport · Max 5 Mo</span></p></div>
+                {succes && <div className="o-ok-msg">{succes}</div>}
+                {erreur && <div className="o-err">{erreur}</div>}
+                <button type="submit" className="obtn" style={{background:"var(--noir)"}}>
+                  Payer les frais d&apos;inscription (5 150 FCFA) →
+                </button>
+              </form>
+            </div>
+          )}
+
+        </div>
+      )}
+
+      {/* ════════════════════════════════════════
+          INTERFACE PRINCIPALE
+      ════════════════════════════════════════ */}
+
+      {/* HEADER */}
+      <header className="header">
+        <div style={{position:"relative"}} ref={logoRef}>
+          <button className="logo-btn" onClick={() => setPopupLogo(!popupLogo)}>
+            Blak<span>Rock</span>
+          </button>
+          {popupLogo && (
+            <div className="logo-popup">
+              <div className="logo-popup-item">
+                <span className="drop-icon">🛢️</span>
+                <div>
+                  <p className="lbl">Total actif (Plateforme)</p>
+                  <p className="val">{fmt(totalBarils)} Barils</p>
+                </div>
+              </div>
+              <div className="logo-popup-item">
+                <span className="drop-icon">🛢️</span>
+                <div>
+                  <p className="lbl">Vos actifs (Vous)</p>
+                  <p className="val">{fmt(barils)} Barils</p>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="header-r">
+          {user ? (
+            <button className="profil-btn" onClick={() => ouvrir("profil")}>
+              👤
+              <span className="profil-dot" />
+            </button>
+          ) : (
+            <>
+              <button className="btn-auth" onClick={() => ouvrir("connexion")}>Se connecter</button>
+              <button className="btn-auth or" onClick={() => ouvrir("inscription")}>S&apos;inscrire</button>
+            </>
+          )}
+        </div>
+      </header>
+
+      {/* CONTENU PRINCIPAL */}
+      <main className="main">
+        <div className="carte-centrale">
+
+          {/* Solde */}
+          <p className="solde-label">
+            Solde disponible
+            <button className="oeil-btn" onClick={() => setSoldeVisible(!soldeVisible)}>
+              {soldeVisible ? "👁" : "🙈"}
+            </button>
+          </p>
+
+          <div className="solde-val" onClick={() => ouvrir("historique")}>
+            {soldeVisible ? fmt(solde) : "••••••"}
+            <span className="solde-devise">FCFA</span>
+          </div>
+
+          {/* Actions */}
+          <div className="actions">
+            <button className="action-btn depot" onClick={() => user ? ouvrir("depot") : ouvrir("connexion")}>
+              <span>↑</span> Dépôt
+            </button>
+            <button className="action-btn retrait" onClick={() => user ? ouvrir("retrait") : ouvrir("connexion")}>
+              <span>↓</span> Retrait
+            </button>
+            <button className="action-btn acheter" onClick={() => user ? ouvrir("acheter") : ouvrir("connexion")}>
+              <span>🛒</span> Acheter
+            </button>
+          </div>
+
+          {/* Hint historique */}
+          {user && (
+            <>
+              <div className="solde-hint" onClick={() => ouvrir("historique")} style={{cursor:"pointer"}}>
+                <span className="hint-line" />
+                Cliquez sur le solde pour voir l&apos;historique des transactions
+                <span className="hint-line" />
+              </div>
+              <span className="hint-chevron">∨</span>
+            </>
+          )}
+        </div>
+
+        {/* FOOTER PAIEMENTS */}
+        <div className="footer-pay">
+          <p>Moyens de paiement acceptés</p>
+          <div className="pay-logos">
+            <div className="pay-logo momo-color"><span className="ico" style={{background:"#FFF3CD"}}>📱</span>MoMo</div>
+            <div className="pay-logo om-color"><span className="ico" style={{background:"#FFE8D6"}}>🟠</span>Orange Money</div>
+            <div className="pay-logo wave-color"><span className="ico" style={{background:"#D6E8FF"}}>🌊</span>wave</div>
+            <div className="pay-logo pp-color"><span className="ico" style={{background:"#D6E0FF"}}>💙</span>PayPal</div>
+          </div>
+        </div>
+
+        <p className="footer-copy">© 2026 BlakRock. Tous droits réservés.</p>
+      </main>
+    </>
+  );
+}
