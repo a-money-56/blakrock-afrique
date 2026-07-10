@@ -1,0 +1,674 @@
+"use client";
+
+import { useState, useEffect } from "react";
+import { supabase } from "@/lib/supabase";
+
+
+function PlanForm({ planInitial, onSave, onUploadImage, onCancel }) {
+  const [form, setForm] = useState(planInitial || {
+    nom: "", barils: "", price: "", daily_income: "",
+    cycle_jours: "", rate_of_return: "", number_of_draws: "", image_url: ""
+  });
+  const [fichierImage, setFichierImage] = useState(null);
+  const [previewUrl, setPreviewUrl] = useState(planInitial?.image_url || "");
+  const [enCours, setEnCours] = useState(false);
+
+  const handleFichier = (e) => {
+    const f = e.target.files[0];
+    if (f) {
+      setFichierImage(f);
+      setPreviewUrl(URL.createObjectURL(f));
+    }
+  };
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    setEnCours(true);
+    let imageUrl = form.image_url;
+    if (fichierImage) {
+      const url = await onUploadImage(fichierImage);
+      if (url) imageUrl = url;
+    }
+    await onSave({ ...form, image_url: imageUrl });
+    setEnCours(false);
+  };
+
+  return (
+    <form onSubmit={handleSubmit} style={{display:"flex", flexDirection:"column", gap:".9rem"}}>
+      <div>
+        <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Image du produit</label>
+        {previewUrl && (
+          <img src={previewUrl} alt="Aperçu" style={{width:"100%", height:"120px", objectFit:"cover", borderRadius:"8px", marginBottom:".6rem"}} />
+        )}
+        <input type="file" accept="image/*" onChange={handleFichier} style={{fontSize:".8rem", color:"var(--gris)"}} />
+      </div>
+
+      <div>
+        <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Nom du plan</label>
+        <input value={form.nom} onChange={e => setForm({...form, nom: e.target.value})} placeholder="Ex: Starter"
+          style={{width:"100%", background:"#0F0F12", border:"1px solid #2A2A31", color:"#fff", padding:".7rem 1rem", borderRadius:"8px"}} />
+      </div>
+
+      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:".7rem"}}>
+        <div>
+          <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Barils</label>
+          <input type="number" value={form.barils} onChange={e => setForm({...form, barils: e.target.value})}
+            style={{width:"100%", background:"#0F0F12", border:"1px solid #2A2A31", color:"#fff", padding:".7rem 1rem", borderRadius:"8px"}} />
+        </div>
+        <div>
+          <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Prix (FCFA)</label>
+          <input type="number" value={form.price} onChange={e => setForm({...form, price: e.target.value})}
+            style={{width:"100%", background:"#0F0F12", border:"1px solid #2A2A31", color:"#fff", padding:".7rem 1rem", borderRadius:"8px"}} />
+        </div>
+      </div>
+
+      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:".7rem"}}>
+        <div>
+          <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Daily Income</label>
+          <input type="number" value={form.daily_income} onChange={e => setForm({...form, daily_income: e.target.value})}
+            style={{width:"100%", background:"#0F0F12", border:"1px solid #2A2A31", color:"#fff", padding:".7rem 1rem", borderRadius:"8px"}} />
+        </div>
+        <div>
+          <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Cycle (jours)</label>
+          <input type="number" value={form.cycle_jours} onChange={e => setForm({...form, cycle_jours: e.target.value})}
+            style={{width:"100%", background:"#0F0F12", border:"1px solid #2A2A31", color:"#fff", padding:".7rem 1rem", borderRadius:"8px"}} />
+        </div>
+      </div>
+
+      <div style={{display:"grid", gridTemplateColumns:"1fr 1fr", gap:".7rem"}}>
+        <div>
+          <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Taux de rendement (%)</label>
+          <input type="number" value={form.rate_of_return} onChange={e => setForm({...form, rate_of_return: e.target.value})}
+            style={{width:"100%", background:"#0F0F12", border:"1px solid #2A2A31", color:"#fff", padding:".7rem 1rem", borderRadius:"8px"}} />
+        </div>
+        <div>
+          <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".4rem"}}>Nombre de tirages</label>
+          <input type="number" value={form.number_of_draws} onChange={e => setForm({...form, number_of_draws: e.target.value})}
+            style={{width:"100%", background:"#0F0F12", border:"1px solid #2A2A31", color:"#fff", padding:".7rem 1rem", borderRadius:"8px"}} />
+        </div>
+      </div>
+
+      <div style={{display:"flex", gap:".7rem", marginTop:".5rem"}}>
+        <button type="submit" disabled={enCours} style={{flex:1, background:"#F0A500", color:"#000", border:"none", padding:".8rem", borderRadius:"8px", fontWeight:700}}>
+          {enCours ? "Enregistrement..." : "Enregistrer"}
+        </button>
+        <button type="button" onClick={onCancel} style={{flex:1, background:"#2A2A31", color:"#fff", border:"none", padding:".8rem", borderRadius:"8px", fontWeight:600}}>
+          Annuler
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const fmt = (n) => Number(n || 0).toLocaleString("fr-FR");
+
+export default function AdminDashboard() {
+  // États d'accès
+  const [verifie, setVerifie] = useState(false);
+  const [autorise, setAutorise] = useState(false);
+  const [chargementAcces, setChargementAcces] = useState(true);
+
+  // Connexion admin (si pas connecté)
+  const [emailLogin, setEmailLogin] = useState("");
+  const [mdpLogin, setMdpLogin] = useState("");
+  const [erreurLogin, setErreurLogin] = useState("");
+  const [chargementLogin, setChargementLogin] = useState(false);
+
+  // Données
+  const [onglet, setOnglet] = useState("utilisateurs");
+  const [utilisateurs, setUtilisateurs] = useState([]);
+  const [chargementData, setChargementData] = useState(false);
+  const [recherche, setRecherche] = useState("");
+  const [filtreKyc, setFiltreKyc] = useState("tous");
+  const [utilisateurSelectionne, setUtilisateurSelectionne] = useState(null);
+
+  // États Tarifs
+const [plans, setPlans] = useState([]);
+const [chargementPlans, setChargementPlans] = useState(false);
+const [planEnEdition, setPlanEnEdition] = useState(null);
+const [nouveauPlan, setNouveauPlan] = useState(false);
+  // ── Vérification d'accès au chargement
+  useEffect(() => {
+    verifierAcces();
+  }, []);
+
+  const verifierAcces = async () => {
+    setChargementAcces(true);
+    const { data: refreshData } = await supabase.auth.refreshSession();
+    const session = refreshData?.session;
+
+    if (!session) {
+      setVerifie(true);
+      setAutorise(false);
+      setChargementAcces(false);
+      return;
+    }
+
+    const headers = {
+      'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      'Authorization': `Bearer ${session.access_token}`,
+    };
+    const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+    try {
+      const res = await fetch(`${base}/profiles?select=role&id=eq.${session.user.id}`, { headers });
+      const data = await res.json();
+      const role = Array.isArray(data) ? data[0]?.role : null;
+
+      if (role === 'admin') {
+        setAutorise(true);
+        chargerUtilisateurs(session.access_token);
+      } else {
+        setAutorise(false);
+      }
+    } catch (err) {
+      console.error("Erreur vérification rôle:", err);
+      setAutorise(false);
+    }
+    setVerifie(true);
+    setChargementAcces(false);
+  };
+
+  const connecterAdmin = async (e) => {
+    e.preventDefault();
+    setErreurLogin("");
+    if (!emailLogin || !mdpLogin) { setErreurLogin("Remplissez tous les champs."); return; }
+    setChargementLogin(true);
+    const { error } = await supabase.auth.signInWithPassword({ email: emailLogin, password: mdpLogin });
+    setChargementLogin(false);
+    if (error) { setErreurLogin("Email ou mot de passe incorrect."); return; }
+    verifierAcces();
+  };
+
+  const deconnecter = async () => {
+    await supabase.auth.signOut();
+    setAutorise(false);
+    setUtilisateurs([]);
+  };
+
+  const chargerUtilisateurs = async (token) => {
+    setChargementData(true);
+    const headers = {
+      'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      'Authorization': `Bearer ${token}`,
+    };
+    const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+    try {
+      const res = await fetch(`${base}/profiles?select=*&order=created_at.desc`, { headers });
+      const data = await res.json();
+      setUtilisateurs(Array.isArray(data) ? data : []);
+    } catch (err) {
+      console.error("Erreur chargement utilisateurs:", err);
+    }
+    setChargementData(false);
+  };
+
+  const chargerPlans = async () => {
+  setChargementPlans(true);
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    const res = await fetch(`${base}/tarif_plans?select=*&order=ordre_affichage.asc`, { headers });
+    const data = await res.json();
+    setPlans(Array.isArray(data) ? data : []);
+  } catch (err) {
+    console.error("Erreur chargement plans:", err);
+  }
+  setChargementPlans(false);
+};
+
+const sauvegarderPlan = async (plan) => {
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+    'Content-Type': 'application/json',
+    'Prefer': 'return=minimal',
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    if (plan.id) {
+  // Modification
+  await fetch(`${base}/tarif_plans?id=eq.${plan.id}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({
+      nom: plan.nom,
+      barils: Number(plan.barils),
+      price: Number(plan.price),
+      daily_income: Number(plan.daily_income),
+      cycle_jours: Number(plan.cycle_jours),
+      total_income: Number(plan.daily_income) * Number(plan.cycle_jours),
+      rate_of_return: Number(plan.rate_of_return),
+      number_of_draws: Number(plan.number_of_draws),
+      actif: plan.actif,
+      image_url: plan.image_url,  // ← AJOUTE CETTE LIGNE
+    }),
+  });
+} else {
+      // Création
+      await fetch(`${base}/tarif_plans`, {
+        method: 'POST',
+        headers,
+        body: JSON.stringify({
+          nom: plan.nom,
+          barils: Number(plan.barils),
+          price: Number(plan.price),
+          daily_income: Number(plan.daily_income),
+          cycle_jours: Number(plan.cycle_jours),
+          total_income: Number(plan.daily_income) * Number(plan.cycle_jours),
+          rate_of_return: Number(plan.rate_of_return),
+          number_of_draws: Number(plan.number_of_draws),
+          actif: true,
+          ordre_affichage: plans.length + 1,
+        }),
+      });
+    }
+    chargerPlans();
+    setPlanEnEdition(null);
+    setNouveauPlan(false);
+  } catch (err) {
+    console.error("Erreur sauvegarde plan:", err);
+  }
+};
+
+const uploaderImage = async (fichier) => {
+  if (!fichier) return null;
+  const { data: { session } } = await supabase.auth.getSession();
+  const nomFichier = `${Date.now()}-${fichier.name}`;
+
+  const { data, error } = await supabase.storage
+    .from('plan-images')
+    .upload(nomFichier, fichier, {
+      cacheControl: '3600',
+      upsert: false,
+    });
+
+  if (error) {
+    console.error("Erreur upload image:", error);
+    return null;
+  }
+
+  const { data: urlData } = supabase.storage
+    .from('plan-images')
+    .getPublicUrl(nomFichier);
+
+  return urlData.publicUrl;
+};
+
+const toggleActifPlan = async (planId, actifActuel) => {
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+    'Content-Type': 'application/json',
+    'Prefer': 'return=minimal',
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  await fetch(`${base}/tarif_plans?id=eq.${planId}`, {
+    method: 'PATCH',
+    headers,
+    body: JSON.stringify({ actif: !actifActuel }),
+  });
+  chargerPlans();
+};
+
+const supprimerPlan = async (planId, nom) => {
+  if (!confirm(`Supprimer définitivement le plan "${nom}" ? Cette action est irréversible.`)) return;
+
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    await fetch(`${base}/tarif_plans?id=eq.${planId}`, {
+      method: 'DELETE',
+      headers,
+    });
+    chargerPlans();
+  } catch (err) {
+    console.error("Erreur suppression plan:", err);
+    alert("Impossible de supprimer ce plan — il est probablement lié à des investissements actifs.");
+  }
+};
+
+  const changerKycStatus = async (userId, nouveauStatut) => {
+    const { data: { session } } = await supabase.auth.getSession();
+    const headers = {
+      'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+      'Authorization': `Bearer ${session.access_token}`,
+      'Content-Type': 'application/json',
+      'Prefer': 'return=minimal',
+    };
+    const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+    try {
+      await fetch(`${base}/profiles?id=eq.${userId}`, {
+        method: 'PATCH',
+        headers,
+        body: JSON.stringify({ kyc_status: nouveauStatut }),
+      });
+      chargerUtilisateurs(session.access_token);
+      setUtilisateurSelectionne(null);
+    } catch (err) {
+      console.error("Erreur mise à jour KYC:", err);
+    }
+  };
+
+  const utilisateursFiltres = utilisateurs.filter(u => {
+    const matchRecherche = !recherche ||
+      u.full_name?.toLowerCase().includes(recherche.toLowerCase()) ||
+      u.phone_number?.includes(recherche) ||
+      u.id.includes(recherche);
+    const matchKyc = filtreKyc === "tous" || u.kyc_status === filtreKyc;
+    return matchRecherche && matchKyc;
+  });
+
+  const KYC_BADGES = {
+    not_submitted: { label: "Non soumis", couleur: "#8E8E93" },
+    pending:       { label: "En attente", couleur: "#F0A500" },
+    approved:      { label: "Validé",     couleur: "#22c55e" },
+    rejected:      { label: "Rejeté",     couleur: "#ef4444" },
+  };
+
+  const css = `
+    :root {
+      --bg:#0F0F12; --panel:#18181C; --panel2:#212127;
+      --gris:#8E8E93; --gris-clair:#2A2A31; --blanc:#FFFFFF;
+      --or:#F0A500; --or-pale:#F7C94B; --vert:#22c55e; --rouge:#ef4444;
+      --font:'Inter',system-ui,sans-serif; --font-mono:'JetBrains Mono',monospace;
+    }
+    *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;}
+    body{font-family:var(--font);background:var(--bg);color:var(--blanc);min-height:100vh;}
+    button{font-family:var(--font);cursor:pointer;}
+    input,select{font-family:var(--font);}
+
+    .login-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;padding:2rem;}
+    .login-box{background:var(--panel);border-radius:16px;padding:3rem;width:100%;max-width:400px;border:1px solid var(--gris-clair);}
+    .login-logo{font-size:1.3rem;font-weight:800;margin-bottom:.3rem;}
+    .login-logo span{color:var(--or);}
+    .login-sub{font-size:.8rem;color:var(--gris);margin-bottom:2rem;}
+    .login-form{display:flex;flex-direction:column;gap:1rem;}
+    .login-field label{font-size:.7rem;color:var(--gris);text-transform:uppercase;letter-spacing:.08em;display:block;margin-bottom:.4rem;}
+    .login-field input{width:100%;background:var(--bg);border:1px solid var(--gris-clair);color:var(--blanc);padding:.8rem 1rem;border-radius:8px;font-size:.9rem;outline:none;}
+    .login-field input:focus{border-color:var(--or);}
+    .login-btn{background:var(--or);color:#000;padding:.9rem;border:none;border-radius:8px;font-weight:700;margin-top:.5rem;}
+    .login-btn:hover{background:var(--or-pale);}
+    .login-err{background:rgba(239,68,68,.1);border:1px solid rgba(239,68,68,.3);color:var(--rouge);padding:.7rem 1rem;border-radius:8px;font-size:.85rem;}
+
+    .refuse-wrap{min-height:100vh;display:flex;align-items:center;justify-content:center;flex-direction:column;gap:1rem;}
+
+    .layout{display:grid;grid-template-columns:230px 1fr;min-height:100vh;}
+    .sidebar{background:var(--panel);border-right:1px solid var(--gris-clair);padding:1.5rem;display:flex;flex-direction:column;gap:1.5rem;}
+    .s-logo{font-size:1.1rem;font-weight:800;}
+    .s-logo span{color:var(--or);}
+    .s-badge{font-size:.65rem;color:var(--or);background:rgba(240,165,0,.1);padding:.3rem .6rem;border-radius:6px;display:inline-block;width:fit-content;font-weight:600;letter-spacing:.05em;}
+    .s-nav{display:flex;flex-direction:column;gap:.2rem;flex:1;}
+    .s-item{display:flex;align-items:center;gap:.7rem;padding:.7rem .8rem;border-radius:8px;background:none;border:none;color:var(--gris);font-size:.85rem;text-align:left;transition:all .15s;}
+    .s-item:hover{background:var(--panel2);color:var(--blanc);}
+    .s-item.on{background:rgba(240,165,0,.1);color:var(--or);}
+    .s-deco{background:none;border:none;color:var(--gris);font-size:.8rem;padding:.7rem .8rem;text-align:left;}
+    .s-deco:hover{color:var(--rouge);}
+
+    .main{padding:2.5rem;overflow-x:auto;}
+    .ptitle{font-size:1.4rem;font-weight:800;margin-bottom:.2rem;}
+    .psub{font-size:.85rem;color:var(--gris);margin-bottom:2rem;}
+
+    .filtres{display:flex;gap:1rem;margin-bottom:1.5rem;flex-wrap:wrap;}
+    .filtres input,.filtres select{background:var(--panel);border:1px solid var(--gris-clair);color:var(--blanc);padding:.7rem 1rem;border-radius:8px;font-size:.85rem;outline:none;}
+    .filtres input{flex:1;min-width:200px;}
+    .filtres input:focus,.filtres select:focus{border-color:var(--or);}
+
+    .stats-row{display:grid;grid-template-columns:repeat(4,1fr);gap:1px;background:var(--gris-clair);margin-bottom:2rem;border-radius:12px;overflow:hidden;}
+    .stat-card{background:var(--panel);padding:1.5rem;}
+    .stat-val{font-family:var(--font-mono);font-size:1.6rem;font-weight:700;color:var(--or);}
+    .stat-lbl{font-size:.7rem;color:var(--gris);text-transform:uppercase;letter-spacing:.06em;margin-top:.3rem;}
+
+    table{width:100%;border-collapse:collapse;background:var(--panel);border-radius:12px;overflow:hidden;}
+    thead th{font-size:.7rem;text-transform:uppercase;letter-spacing:.06em;color:var(--gris);padding:.9rem 1rem;text-align:left;border-bottom:1px solid var(--gris-clair);background:var(--panel2);}
+    tbody tr{border-bottom:1px solid var(--gris-clair);transition:background .15s;}
+    tbody tr:hover{background:var(--panel2);}
+    tbody td{padding:.9rem 1rem;font-size:.85rem;}
+    .badge{font-size:.7rem;font-weight:600;padding:.25rem .6rem;border-radius:99px;display:inline-block;}
+    .btn-voir{background:none;border:1px solid var(--gris-clair);color:var(--blanc);padding:.4rem .9rem;border-radius:6px;font-size:.75rem;}
+    .btn-voir:hover{border-color:var(--or);color:var(--or);}
+    .id-court{font-family:var(--font-mono);font-size:.75rem;color:var(--gris);}
+
+    .modal-fond{position:fixed;inset:0;background:rgba(0,0,0,.7);display:flex;align-items:center;justify-content:center;z-index:100;padding:1.5rem;}
+    .modal-box{background:var(--panel);border-radius:16px;padding:2rem;width:100%;max-width:420px;border:1px solid var(--gris-clair);}
+    .modal-h{font-size:1.1rem;font-weight:700;margin-bottom:1.25rem;}
+    .modal-row{display:flex;justify-content:space-between;padding:.6rem 0;border-bottom:1px solid var(--gris-clair);font-size:.85rem;}
+    .modal-row span:first-child{color:var(--gris);}
+    .modal-actions{display:flex;gap:.7rem;margin-top:1.5rem;}
+    .modal-btn{flex:1;padding:.7rem;border-radius:8px;border:none;font-weight:600;font-size:.8rem;}
+    .modal-btn.approve{background:var(--vert);color:#000;}
+    .modal-btn.reject{background:var(--rouge);color:#fff;}
+    .modal-btn.close{background:var(--gris-clair);color:var(--blanc);}
+  `;
+
+  if (!verifie || chargementAcces) {
+    return (
+      <>
+        <style>{css}</style>
+        <div className="refuse-wrap">
+          <p style={{ color: "var(--gris)" }}>Vérification en cours...</p>
+        </div>
+      </>
+    );
+  }
+
+  if (!autorise) {
+    return (
+      <>
+        <style>{css}</style>
+        <div className="login-wrap">
+          <div className="login-box">
+            <p className="login-logo">Blak<span>Rock</span></p>
+            <p className="login-sub">Accès administrateur</p>
+            <form className="login-form" onSubmit={connecterAdmin}>
+              <div className="login-field">
+                <label>Email</label>
+                <input type="email" value={emailLogin} onChange={e => setEmailLogin(e.target.value)} placeholder="admin@blakrock.com" />
+              </div>
+              <div className="login-field">
+                <label>Mot de passe</label>
+                <input type="password" value={mdpLogin} onChange={e => setMdpLogin(e.target.value)} placeholder="••••••••" />
+              </div>
+              {erreurLogin && <div className="login-err">{erreurLogin}</div>}
+              <button type="submit" className="login-btn" disabled={chargementLogin}>
+                {chargementLogin ? "Connexion..." : "Se connecter"}
+              </button>
+            </form>
+          </div>
+        </div>
+      </>
+    );
+  }
+
+  return (
+    <>
+      <style>{css}</style>
+      <div className="layout">
+        <aside className="sidebar">
+          <div>
+            <p className="s-logo">Blak<span>Rock</span></p>
+            <span className="s-badge" style={{marginTop:".5rem"}}>ADMIN</span>
+          </div>
+          <nav className="s-nav">
+            <button className={`s-item ${onglet==="utilisateurs"?"on":""}`} onClick={() => setOnglet("utilisateurs")}>👥 Utilisateurs</button>
+            <button className={`s-item ${onglet==="fonds"?"on":""}`} onClick={() => setOnglet("fonds")}>💰 Fonds</button>
+<button className={`s-item ${onglet==="tarifs"?"on":""}`} onClick={() => { setOnglet("tarifs"); chargerPlans(); }}>📊 Tarifs</button>          </nav>
+          <button className="s-deco" onClick={deconnecter}>↩ Déconnexion</button>
+        </aside>
+
+        <main className="main">
+          {onglet === "utilisateurs" && (
+            <>
+              <h1 className="ptitle">Utilisateurs</h1>
+              <p className="psub">{utilisateurs.length} inscrits au total</p>
+
+              <div className="stats-row">
+                <div className="stat-card">
+                  <p className="stat-val">{utilisateurs.length}</p>
+                  <p className="stat-lbl">Total inscrits</p>
+                </div>
+                <div className="stat-card">
+                  <p className="stat-val">{utilisateurs.filter(u => u.kyc_status === 'approved').length}</p>
+                  <p className="stat-lbl">KYC validés</p>
+                </div>
+                <div className="stat-card">
+                  <p className="stat-val">{utilisateurs.filter(u => u.kyc_status === 'pending').length}</p>
+                  <p className="stat-lbl">KYC en attente</p>
+                </div>
+                <div className="stat-card">
+                  <p className="stat-val">{utilisateurs.filter(u => u.kyc_status === 'not_submitted').length}</p>
+                  <p className="stat-lbl">Sans KYC</p>
+                </div>
+              </div>
+
+              <div className="filtres">
+                <input
+                  placeholder="Rechercher par nom, téléphone ou ID..."
+                  value={recherche}
+                  onChange={e => setRecherche(e.target.value)}
+                />
+                <select value={filtreKyc} onChange={e => setFiltreKyc(e.target.value)}>
+                  <option value="tous">Tous les statuts KYC</option>
+                  <option value="not_submitted">Non soumis</option>
+                  <option value="pending">En attente</option>
+                  <option value="approved">Validé</option>
+                  <option value="rejected">Rejeté</option>
+                </select>
+              </div>
+
+              {chargementData ? (
+                <p style={{ color: "var(--gris)" }}>Chargement...</p>
+              ) : (
+                <table>
+                  <thead>
+                    <tr>
+                      <th>Nom</th>
+                      <th>Téléphone</th>
+                      <th>Rôle</th>
+                      <th>KYC</th>
+                      <th>Inscrit le</th>
+                      <th>Code parrainage</th>
+                      <th></th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {utilisateursFiltres.map(u => {
+                      const kyc = KYC_BADGES[u.kyc_status] || KYC_BADGES.not_submitted;
+                      return (
+                        <tr key={u.id}>
+                          <td>{u.full_name || <span className="id-court">Sans nom</span>}</td>
+                          <td>{u.phone_number || "—"}</td>
+                          <td>{u.role}</td>
+                          <td><span className="badge" style={{background:kyc.couleur+"20",color:kyc.couleur}}>{kyc.label}</span></td>
+                          <td className="id-court">{new Date(u.created_at).toLocaleDateString("fr-FR")}</td>
+                          <td className="id-court">{u.referral_code || "—"}</td>
+                          <td><button className="btn-voir" onClick={() => setUtilisateurSelectionne(u)}>Gérer</button></td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              )}
+            </>
+          )}
+
+          {onglet === "fonds" && (
+            <>
+              <h1 className="ptitle">Fonds</h1>
+              <p className="psub">Section en construction — prochaine étape</p>
+            </>
+          )}
+
+          {onglet === "tarifs" && (
+  <>
+    <h1 className="ptitle">Plans tarifaires</h1>
+    <p className="psub">{plans.length} plans configurés</p>
+
+    <button className="btn-nouveau" onClick={() => setNouveauPlan(true)} style={{marginBottom:"1.5rem"}}>
+      + Nouveau plan
+    </button>
+
+    {chargementPlans ? (
+      <p style={{ color: "var(--gris)" }}>Chargement...</p>
+    ) : (
+      <table>
+<thead>
+  <tr>
+    <th>Image</th>
+    <th>Nom</th>
+    <th>Barils</th>
+            <th>Prix</th>
+            <th>Daily Income</th>
+            <th>Cycle</th>
+            <th>Total Income</th>
+            <th>Taux</th>
+            <th>Tirages</th>
+            <th>Statut</th>
+            <th></th>
+          </tr>
+        </thead>
+        <tbody>
+          {plans.map(p => (
+<tr key={p.id}><td>{p.image_url ? (<img src={p.image_url} alt={p.nom} style={{width:"50px",height:"50px",objectFit:"cover",borderRadius:"6px"}}/>) : (<span style={{color:"var(--gris)",fontSize:".75rem"}}>Aucune</span>)}</td><td><strong>{p.nom}</strong></td><td>{fmt(p.barils)}</td><td>{fmt(p.price)} F</td><td>{fmt(p.daily_income)} F</td><td>{p.cycle_jours} j</td><td>{fmt(p.total_income)} F</td><td>{p.rate_of_return}%</td><td>{p.number_of_draws}</td><td><button className="badge" style={{background:p.actif?"#22c55e20":"#ef444420",color:p.actif?"#22c55e":"#ef4444",border:"none",cursor:"pointer"}} onClick={() => toggleActifPlan(p.id, p.actif)}>{p.actif ? "Actif" : "Inactif"}</button></td><td style={{display:"flex",gap:".4rem"}}><button className="btn-voir" onClick={() => setPlanEnEdition({...p})}>Modifier</button><button className="btn-voir" style={{borderColor:"#ef4444",color:"#ef4444"}} onClick={() => supprimerPlan(p.id, p.nom)}>Suppr.</button></td></tr>
+          ))}
+        </tbody>
+      </table>
+    )}
+  </>
+)}
+
+        </main>
+      </div>
+
+      {utilisateurSelectionne && (
+        <div className="modal-fond" onClick={(e) => { if (e.target === e.currentTarget) setUtilisateurSelectionne(null); }}>
+          <div className="modal-box">
+            <p className="modal-h">{utilisateurSelectionne.full_name || "Utilisateur sans nom"}</p>
+            <div className="modal-row"><span>ID</span><span className="id-court">{utilisateurSelectionne.id.slice(0,8)}...</span></div>
+            <div className="modal-row"><span>Téléphone</span><span>{utilisateurSelectionne.phone_number || "—"}</span></div>
+            <div className="modal-row"><span>Rôle</span><span>{utilisateurSelectionne.role}</span></div>
+            <div className="modal-row"><span>Statut KYC actuel</span><span>{KYC_BADGES[utilisateurSelectionne.kyc_status]?.label}</span></div>
+            <div className="modal-row"><span>Parrainé par</span><span>{utilisateurSelectionne.referred_by || "—"}</span></div>
+
+            <div className="modal-actions">
+              <button className="modal-btn approve" onClick={() => changerKycStatus(utilisateurSelectionne.id, 'approved')}>✓ Valider KYC</button>
+              <button className="modal-btn reject" onClick={() => changerKycStatus(utilisateurSelectionne.id, 'rejected')}>✕ Rejeter</button>
+            </div>
+            <button className="modal-btn close" style={{width:"100%",marginTop:".7rem"}} onClick={() => setUtilisateurSelectionne(null)}>Fermer</button>
+          </div>
+        </div>
+      )}
+      {/* Modal Plan (création ou édition) */}
+{(planEnEdition || nouveauPlan) && (
+  <div className="modal-fond" onClick={(e) => { if (e.target === e.currentTarget) { setPlanEnEdition(null); setNouveauPlan(false); } }}>
+    <div className="modal-box" style={{maxWidth:"480px"}}>
+      <p className="modal-h">{planEnEdition ? "Modifier le plan" : "Nouveau plan"}</p>
+
+      <PlanForm
+        planInitial={planEnEdition}
+        onSave={sauvegarderPlan}
+        onUploadImage={uploaderImage}
+        onCancel={() => { setPlanEnEdition(null); setNouveauPlan(false); }}
+      />
+    </div>
+  </div>
+)}
+    </>
+  );
+}
