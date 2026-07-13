@@ -127,6 +127,21 @@ const [plans, setPlans] = useState([]);
 const [chargementPlans, setChargementPlans] = useState(false);
 const [planEnEdition, setPlanEnEdition] = useState(null);
 const [nouveauPlan, setNouveauPlan] = useState(false);
+
+
+// États Fonds
+const [statsFonds, setStatsFonds] = useState({
+  total_depots_confirmed: 0,
+  montant_total_depots: 0,
+  total_retraits_confirmed: 0,
+  montant_total_retraits: 0,
+  depots_en_attente: 0,
+  retraits_en_attente: 0,
+  investments_actifs: 0,
+  barils_actifs: 0,
+});
+const [chargementStats, setChargementStats] = useState(false);
+
   // ── Vérification d'accès au chargement
   useEffect(() => {
     verifierAcces();
@@ -221,6 +236,197 @@ const [nouveauPlan, setNouveauPlan] = useState(false);
     console.error("Erreur chargement plans:", err);
   }
   setChargementPlans(false);
+};
+
+const chargerStatsFonds = async () => {
+  setChargementStats(true);
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    const res = await fetch(`${base}/stats_fonds_admin?select=*`, { headers });
+    const data = await res.json();
+    if (Array.isArray(data) && data.length > 0) {
+      setStatsFonds(data[0]);
+    }
+  } catch (err) {
+    console.error("Erreur chargement stats fonds:", err);
+  }
+  setChargementStats(false);
+};
+
+// États Dépôts
+const [depots, setDepots] = useState([]);
+const [chargementDepots, setChargementDepots] = useState(false);
+
+const chargerDepots = async () => {
+  setChargementDepots(true);
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    const res = await fetch(`${base}/depots_en_attente_detail?select=*`, { headers });
+    const data = await res.json();
+    setDepots(Array.isArray(data) ? data : []);
+  } catch (err) {
+    console.error("Erreur chargement dépôts:", err);
+  }
+  setChargementDepots(false);
+};
+
+const confirmerDepot = async (transactionId) => {
+  if (!confirm("Confirmer ce dépôt ? Le solde de l'utilisateur sera crédité et les bonus de parrainage distribués.")) return;
+  
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+    'Content-Type': 'application/json',
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    // Appel de la fonction SQL sécurisée
+    const res = await fetch(`${base}/rpc/admin_confirmer_depot`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ p_transaction_id: transactionId }),
+    });
+    
+    if (!res.ok) throw new Error("Erreur RPC");
+    
+    // Recharger les données
+    chargerDepots();
+    chargerStatsFonds();
+    alert("Dépôt confirmé avec succès !");
+  } catch (err) {
+    console.error("Erreur confirmation:", err);
+    alert("Erreur lors de la confirmation.");
+  }
+};
+
+
+// États Retraits
+const [retraits, setRetraits] = useState([]);
+const [chargementRetraits, setChargementRetraits] = useState(false);
+
+const chargerRetraits = async () => {
+  setChargementRetraits(true);
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    const res = await fetch(`${base}/retraits_en_attente_detail?select=*`, { headers });
+    const data = await res.json();
+    setRetraits(Array.isArray(data) ? data : []);
+  } catch (err) {
+    console.error("Erreur chargement retraits:", err);
+  }
+  setChargementRetraits(false);
+};
+
+const validerRetrait = async (transactionId) => {
+  if (!confirm("Valider ce retrait ? Le statut passera à 'Effectué'.")) return;
+  
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+    'Content-Type': 'application/json',
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    const res = await fetch(`${base}/rpc/admin_valider_retrait`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ p_transaction_id: transactionId }),
+    });
+    
+    if (!res.ok) throw new Error("Erreur RPC");
+    
+    chargerRetraits();
+    chargerStatsFonds();
+    alert("Retrait validé avec succès !");
+  } catch (err) {
+    console.error("Erreur validation:", err);
+    alert("Erreur lors de la validation.");
+  }
+};
+
+
+// États Paramètres
+const [settings, setSettings] = useState({
+  auto_withdrawals: true,
+  parrainage_niveau1_pct: 5,
+  parrainage_niveau2_pct: 2,
+});
+const [chargementSettings, setChargementSettings] = useState(false);
+
+const chargerSettings = async () => {
+  setChargementSettings(true);
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    const res = await fetch(`${base}/platform_settings?select=cle,valeur`, { headers });
+    const data = await res.json();
+    if (Array.isArray(data)) {
+      const newSettings = { ...settings };
+      data.forEach(item => {
+        if (item.cle === 'auto_withdrawals') newSettings.auto_withdrawals = item.valeur === 'true';
+        if (item.cle === 'parrainage_niveau1_pct') newSettings.parrainage_niveau1_pct = Number(item.valeur);
+        if (item.cle === 'parrainage_niveau2_pct') newSettings.parrainage_niveau2_pct = Number(item.valeur);
+      });
+      setSettings(newSettings);
+    }
+  } catch (err) {
+    console.error("Erreur chargement settings:", err);
+  }
+  setChargementSettings(false);
+};
+
+const sauvegarderSettings = async () => {
+  const { data: { session } } = await supabase.auth.getSession();
+  const headers = {
+    'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+    'Authorization': `Bearer ${session.access_token}`,
+    'Content-Type': 'application/json',
+  };
+  const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+
+  try {
+    // Sauvegarde des 3 paramètres
+    await fetch(`${base}/platform_settings?cle=eq.auto_withdrawals`, {
+      method: 'PATCH', headers, body: JSON.stringify({ valeur: String(settings.auto_withdrawals) })
+    });
+    await fetch(`${base}/platform_settings?cle=eq.parrainage_niveau1_pct`, {
+      method: 'PATCH', headers, body: JSON.stringify({ valeur: String(settings.parrainage_niveau1_pct) })
+    });
+    await fetch(`${base}/platform_settings?cle=eq.parrainage_niveau2_pct`, {
+      method: 'PATCH', headers, body: JSON.stringify({ valeur: String(settings.parrainage_niveau2_pct) })
+    });
+    alert("Paramètres sauvegardés avec succès !");
+  } catch (err) {
+    console.error("Erreur sauvegarde settings:", err);
+    alert("Erreur lors de la sauvegarde.");
+  }
 };
 
 const sauvegarderPlan = async (plan) => {
@@ -507,7 +713,7 @@ const supprimerPlan = async (planId, nom) => {
           </div>
           <nav className="s-nav">
             <button className={`s-item ${onglet==="utilisateurs"?"on":""}`} onClick={() => setOnglet("utilisateurs")}>👥 Utilisateurs</button>
-            <button className={`s-item ${onglet==="fonds"?"on":""}`} onClick={() => setOnglet("fonds")}>💰 Fonds</button>
+<button className={`s-item ${onglet==="fonds"?"on":""}`} onClick={() => { setOnglet("fonds"); chargerStatsFonds(); chargerDepots(); chargerRetraits(); chargerSettings(); }}>💰 Fonds</button>
 <button className={`s-item ${onglet==="tarifs"?"on":""}`} onClick={() => { setOnglet("tarifs"); chargerPlans(); }}>📊 Tarifs</button>          </nav>
           <button className="s-deco" onClick={deconnecter}>↩ Déconnexion</button>
         </aside>
@@ -585,17 +791,195 @@ const supprimerPlan = async (planId, nom) => {
                   </tbody>
                 </table>
               )}
+                  {/* --- PARAMÈTRES DE CONFIGURATION --- */}
+    <div style={{marginTop:"2.5rem", background:"var(--panel)", padding:"1.5rem", borderRadius:"12px", border:"1px solid var(--gris-clair)"}}>
+      <h2 style={{fontSize:"1.1rem", fontWeight:700, marginBottom:"1.5rem"}}>⚙️ Configuration des paiements et parrainage</h2>
+      
+      {chargementSettings ? (
+        <p style={{ color: "var(--gris)" }}>Chargement des paramètres...</p>
+      ) : (
+        <div style={{display:"grid", gridTemplateColumns:"repeat(auto-fit, minmax(250px, 1fr))", gap:"1.5rem"}}>
+          
+          {/* Toggle Retraits Automatiques */}
+          <div>
+            <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".5rem"}}>
+              Retraits automatiques (FedaPay)
+            </label>
+            <button 
+              onClick={() => setSettings({...settings, auto_withdrawals: !settings.auto_withdrawals})}
+              style={{
+                width:"100%", padding:".8rem", borderRadius:"8px", border:"none", fontWeight:700, cursor:"pointer",
+                background: settings.auto_withdrawals ? "var(--vert)" : "var(--gris-clair)",
+                color: settings.auto_withdrawals ? "#000" : "var(--gris)"
+              }}
+            >
+              {settings.auto_withdrawals ? "ACTIVÉ" : "DÉSACTIVÉ"}
+            </button>
+            <p style={{fontSize:".75rem", color:"var(--gris)", marginTop:".4rem"}}>
+              {settings.auto_withdrawals 
+                ? "Les retraits sont traités automatiquement via l'API." 
+                : "Les retraits restent en attente de validation manuelle."}
+            </p>
+          </div>
+
+          {/* Parrainage Niveau 1 */}
+          <div>
+            <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".5rem"}}>
+              Bonus Parrainage - Niveau 1 (%)
+            </label>
+            <input 
+              type="number" 
+              value={settings.parrainage_niveau1_pct} 
+              onChange={e => setSettings({...settings, parrainage_niveau1_pct: Number(e.target.value)})}
+              style={{width:"100%", background:"var(--bg)", border:"1px solid var(--gris-clair)", color:"var(--blanc)", padding:".8rem", borderRadius:"8px"}}
+            />
+            <p style={{fontSize:".75rem", color:"var(--gris)", marginTop:".4rem"}}>Pourcentage versé au parrain direct.</p>
+          </div>
+
+          {/* Parrainage Niveau 2 */}
+          <div>
+            <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".5rem"}}>
+              Bonus Parrainage - Niveau 2 (%)
+            </label>
+            <input 
+              type="number" 
+              value={settings.parrainage_niveau2_pct} 
+              onChange={e => setSettings({...settings, parrainage_niveau2_pct: Number(e.target.value)})}
+              style={{width:"100%", background:"var(--bg)", border:"1px solid var(--gris-clair)", color:"var(--blanc)", padding:".8rem", borderRadius:"8px"}}
+            />
+            <p style={{fontSize:".75rem", color:"var(--gris)", marginTop:".4rem"}}>Pourcentage versé au grand-parrain.</p>
+          </div>
+
+        </div>
+      )}
+
+      <button 
+        onClick={sauvegarderSettings}
+        style={{marginTop:"1.5rem", background:"var(--or)", color:"#000", border:"none", padding:".8rem 1.5rem", borderRadius:"8px", fontWeight:700, cursor:"pointer"}}
+      >
+        💾 Sauvegarder les modifications
+      </button>
+    </div>
             </>
+            
           )}
 
-          {onglet === "fonds" && (
-            <>
-              <h1 className="ptitle">Fonds</h1>
-              <p className="psub">Section en construction — prochaine étape</p>
-            </>
-          )}
+{onglet === "fonds" && (
+  <>
+    <h1 className="ptitle">Fonds</h1>
+    <p className="psub">Vue d'ensemble et gestion des transactions</p>
 
-          {onglet === "tarifs" && (
+    {/* --- STATS --- */}
+    {chargementStats ? (
+      <p style={{ color: "var(--gris)" }}>Chargement...</p>
+    ) : (
+      <div className="stats-row">
+        <div className="stat-card">
+          <p className="stat-val">{fmt(statsFonds.montant_total_depots)} F</p>
+          <p className="stat-lbl">Total dépôts confirmés</p>
+        </div>
+        <div className="stat-card">
+          <p className="stat-val">{fmt(statsFonds.montant_total_retraits)} F</p>
+          <p className="stat-lbl">Total retraits effectués</p>
+        </div>
+        <div className="stat-card">
+          <p className="stat-val" style={{color: statsFonds.depots_en_attente > 0 ? "var(--or)" : "var(--blanc)"}}>
+            {statsFonds.depots_en_attente}
+          </p>
+          <p className="stat-lbl">Dépôts en attente</p>
+        </div>
+        <div className="stat-card">
+          <p className="stat-val" style={{color: statsFonds.retraits_en_attente > 0 ? "var(--rouge)" : "var(--blanc)"}}>
+            {statsFonds.retraits_en_attente}
+          </p>
+          <p className="stat-lbl">Retraits en attente</p>
+        </div>
+      </div>
+    )}
+
+    {/* --- LISTE DES DÉPÔTS EN ATTENTE --- */}
+    <div style={{marginTop:"2.5rem"}}>
+      <h2 style={{fontSize:"1.1rem", fontWeight:700, marginBottom:"1rem", display:"flex", justifyContent:"space-between", alignItems:"center"}}>
+        Dépôts en attente de confirmation
+        <button className="btn-voir" onClick={chargerDepots} style={{fontSize:".7rem"}}> Actualiser</button>
+      </h2>
+
+      {chargementDepots ? (
+        <p style={{ color: "var(--gris)" }}>Chargement des dépôts...</p>
+      ) : depots.length === 0 ? (
+        <p style={{ color: "var(--gris)", fontStyle:"italic" }}>Aucun dépôt en attente.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th><th>Utilisateur</th><th>Téléphone</th><th>Montant</th><th>Moyen</th><th>Preuve SMS</th><th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {depots.map(d => (
+              <tr key={d.id}>
+                <td className="id-court">{new Date(d.created_at).toLocaleDateString("fr-FR")} {new Date(d.created_at).toLocaleTimeString("fr-FR", {hour:'2-digit', minute:'2-digit'})}</td>
+                <td>{d.full_name || <span className="id-court">Anonyme</span>}</td>
+                <td>{d.phone_number || "—"}</td>
+                <td style={{fontWeight:700, color:"var(--or)"}}>{fmt(d.amount)} F</td>
+                <td>{d.moyen_paiement?.toUpperCase() || "—"}</td>
+                <td>
+                  {d.proof_image_url ? (
+                    <a href={d.proof_image_url} target="_blank" rel="noopener noreferrer" style={{color:"var(--or)", textDecoration:"underline", fontSize:".8rem"}}>Voir la capture</a>
+                  ) : (
+                    <span style={{color:"var(--gris)", fontSize:".8rem"}}>Aucune</span>
+                  )}
+                </td>
+                <td>
+                  <button className="btn-voir" style={{borderColor:"var(--vert)", color:"var(--vert)"}} onClick={() => confirmerDepot(d.id)}>✓ Confirmer</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+
+    {/* --- LISTE DES RETRAITS EN ATTENTE --- */}
+    <div style={{marginTop:"2.5rem"}}>
+      <h2 style={{fontSize:"1.1rem", fontWeight:700, marginBottom:"1rem", display:"flex", justifyContent:"space-between", alignItems:"center"}}>
+        Retraits en attente de validation
+        <button className="btn-voir" onClick={chargerRetraits} style={{fontSize:".7rem"}}> Actualiser</button>
+      </h2>
+
+      {chargementRetraits ? (
+        <p style={{ color: "var(--gris)" }}>Chargement des retraits...</p>
+      ) : retraits.length === 0 ? (
+        <p style={{ color: "var(--gris)", fontStyle:"italic" }}>Aucun retrait en attente.</p>
+      ) : (
+        <table>
+          <thead>
+            <tr>
+              <th>Date</th><th>Utilisateur</th><th>Téléphone</th><th>Montant</th><th>Moyen</th><th>N° Réception</th><th>Action</th>
+            </tr>
+          </thead>
+          <tbody>
+            {retraits.map(r => (
+              <tr key={r.id}>
+                <td className="id-court">{new Date(r.created_at).toLocaleDateString("fr-FR")} {new Date(r.created_at).toLocaleTimeString("fr-FR", {hour:'2-digit', minute:'2-digit'})}</td>
+                <td>{r.full_name || <span className="id-court">Anonyme</span>}</td>
+                <td>{r.phone_number || "—"}</td>
+                <td style={{fontWeight:700, color:"var(--rouge)"}}>{fmt(r.amount)} F</td>
+                <td>{r.moyen_paiement?.toUpperCase() || "—"}</td>
+                <td className="id-court">{r.numero_reception || "—"}</td>
+                <td>
+                  <button className="btn-voir" style={{borderColor:"var(--vert)", color:"var(--vert)"}} onClick={() => validerRetrait(r.id)}>✓ Valider</button>
+                </td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      )}
+    </div>
+  </>
+
+  
+)}          {onglet === "tarifs" && (
   <>
     <h1 className="ptitle">Plans tarifaires</h1>
     <p className="psub">{plans.length} plans configurés</p>

@@ -1,20 +1,12 @@
-// ============================================================
-// EDGE FUNCTION : payment-webhook (FedaPay)
-// ============================================================
-// Rôle : reçoit les notifications FedaPay quand un paiement
-// change de statut. Valide la signature, met à jour la BDD.
-// ============================================================
-
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 Deno.serve(async (req: Request) => {
   try {
-    // ── 1. Vérifier la signature FedaPay
+    // 1. Vérification Signature FedaPay
     const signature = req.headers.get("x-fedapay-signature") || "";
     const webhookSecret = Deno.env.get("FEDAPAY_WEBHOOK_SECRET") || "";
     const body = await req.text();
 
-    // Calcul de la signature HMAC-SHA256
     const encoder = new TextEncoder();
     const keyData = encoder.encode(webhookSecret);
     const messageData = encoder.encode(body);
@@ -27,74 +19,95 @@ Deno.serve(async (req: Request) => {
       .join("");
 
     if (computedSignature !== signature) {
-      console.error("Signature webhook invalide");
+      console.error("❌ Signature webhook invalide");
       return new Response("Signature invalide", { status: 403 });
     }
 
-    // ── 2. Parser le body
+    // 2. Parser le payload
     const payload = JSON.parse(body);
-    const event = payload.name;
-    const transaction = payload.entity;
-
-    // On ne traite que les paiements approuvés
-    if (event !== "transaction.approved") {
+    if (payload.name !== "transaction.approved") {
       return new Response("Événement ignoré", { status: 200 });
     }
 
-    // ── 3. Récupérer notre transaction_id depuis les métadonnées
-    const blakrockTransactionId = transaction?.metadata?.blakrock_transaction_id;
-    if (!blakrockTransactionId) {
-      console.error("blakrock_transaction_id manquant dans metadata");
-      return new Response("Metadata manquante", { status: 400 });
-    }
+    const transaction = payload.entity;
+    const blakrockTxId = transaction?.metadata?.blakrock_transaction_id;
+    if (!blakrockTxId) return new Response("Metadata manquante", { status: 400 });
 
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    // ── 4. Récupérer notre transaction en BDD
+    // 3. Récupérer notre transaction (Idempotence)
     const { data: existingTx, error: fetchError } = await supabaseAdmin
       .from("transactions")
       .select("*")
-      .eq("provider_transaction_id", blakrockTransactionId)
+      .eq("provider_transaction_id", blakrockTxId)
       .single();
 
-    if (fetchError || !existingTx) {
-      console.error("Transaction introuvable:", blakrockTransactionId);
-      return new Response("Transaction introuvable", { status: 404 });
+    if (fetchError || !existingTx || existingTx.status === "completed") {
+      return new Response("Déjà traité ou introuvable", { status: 200 });
     }
 
-    // ── 5. Idempotence : ne pas traiter deux fois
-    if (existingTx.status === "completed") {
-      return new Response("Déjà traité", { status: 200 });
-    }
-
-    // ── 6. Vérifier le montant
+    // 4. Vérification du montant
     const montantAttendu = Number(existingTx.amount);
     const montantRecu = Number(transaction.amount);
     if (montantRecu !== montantAttendu) {
-      console.error(`Montant incohérent: attendu ${montantAttendu}, reçu ${montantRecu}`);
+      console.error(`❌ Montant incohérent: attendu ${montantAttendu}, reçu ${montantRecu}`);
       await supabaseAdmin.from("transactions").update({ status: "failed" }).eq("id", existingTx.id);
       return new Response("Montant incohérent", { status: 400 });
     }
 
-    // ── 7. Marquer la transaction comme complétée
+    // 5. Marquer la transaction comme complétée
     await supabaseAdmin
       .from("transactions")
       .update({ status: "completed", completed_at: new Date().toISOString() })
       .eq("id", existingTx.id);
 
-    // ── 8. Si c'est un achat de barils, mettre à jour investments
-    if (existingTx.type === "share_purchase" && existingTx.fund_share_id) {
+    // ══════════════════════════════════════════════════════════════
+    // 6. TRAITEMENT SELON LE TYPE
+    // ══════════════════════════════════════════════════════════════
+
+    if (existingTx.type === "deposit") {
+      console.log("🔄 Traitement DÉPÔT...");
+      const { data: currentBalance } = await supabaseAdmin
+        .from("user_balances")
+        .select("balance")
+        .eq("user_id", existingTx.user_id)
+        .maybeSingle();
+
+      const newBalance = (currentBalance?.balance || 0) + montantAttendu;
+      await supabaseAdmin
+        .from("user_balances")
+        .upsert({ user_id: existingTx.user_id, balance: newBalance });
+      console.log("✅ Solde crédité:", newBalance);
+
+    } 
+    else if (existingTx.type === "share_purchase" && existingTx.fund_share_id) {
+      console.log("🔄 Traitement ACHAT DE PACK...");
+      
+      // Récupérer les infos du pack (prix et durée du cycle)
       const { data: fundShare } = await supabaseAdmin
         .from("fund_shares")
-        .select("unit_price")
+        .select("unit_price, cycle_jours")
         .eq("id", existingTx.fund_share_id)
         .single();
 
-      const unitsAchetees = fundShare ? montantAttendu / Number(fundShare.unit_price) : 0;
+      if (!fundShare) {
+        console.error("❌ Fund share introuvable");
+        return new Response("Fund share introuvable", { status: 400 });
+      }
 
+      const unitsAchetees = montantAttendu / Number(fundShare.unit_price);
+      const cycleJours = Number(fundShare.cycle_jours || 30);
+
+      // ⚠️ CALCUL DE LA DATE D'EXPIRATION FIGÉE À L'ACHAT
+      const dateDebut = new Date().toISOString();
+      const dateExpiration = new Date(Date.now() + cycleJours * 24 * 60 * 60 * 1000).toISOString();
+
+      console.log(`Barils: ${unitsAchetees}, Cycle: ${cycleJours}j, Expire le: ${dateExpiration}`);
+
+      // Vérifier si l'utilisateur a déjà ce pack
       const { data: existingInv } = await supabaseAdmin
         .from("investments")
         .select("*")
@@ -103,31 +116,34 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
 
       if (existingInv) {
+        // Mise à jour si le pack existe déjà
         await supabaseAdmin
           .from("investments")
-          .update({ units_held: Number(existingInv.units_held) + unitsAchetees })
+          .update({ 
+            units_held: Number(existingInv.units_held) + unitsAchetees,
+            date_fin: dateExpiration, // On repousse la date d'expiration
+            statut: 'actif'
+          })
           .eq("id", existingInv.id);
       } else {
+        // Création d'un nouveau pack
         await supabaseAdmin.from("investments").insert({
           user_id: existingTx.user_id,
           fund_share_id: existingTx.fund_share_id,
           units_held: unitsAchetees,
-          average_purchase_price: fundShare?.unit_price || 200,
+          average_purchase_price: fundShare.unit_price,
+          date_debut: dateDebut,
+          date_fin: dateExpiration, // DATE D'EXPIRATION FIGÉE
+          statut: 'actif'
         });
       }
-
-      // Mettre à jour le total vendu
-      await supabaseAdmin.rpc("increment_units_sold", {
-        p_fund_share_id: existingTx.fund_share_id,
-        p_units: unitsAchetees,
-      });
+      console.log("✅ Investment mis à jour/créé avec date d'expiration");
     }
 
-    console.log(`Transaction ${blakrockTransactionId} traitée avec succès`);
     return new Response("OK", { status: 200 });
 
   } catch (error) {
-    console.error("Erreur inattendue webhook:", error);
+    console.error("❌ Erreur webhook:", error);
     return new Response("Erreur traitée", { status: 200 });
   }
 });

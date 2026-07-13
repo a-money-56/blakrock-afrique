@@ -1,6 +1,3 @@
-// ============================================================
-// EDGE FUNCTION : initiate-payment (FedaPay)
-// ============================================================
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
 const corsHeaders = {
@@ -52,7 +49,6 @@ Deno.serve(async (req: Request) => {
 
     const transactionId = `BLK-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
-    // ── LOG AVANT INSERTION
     console.log("Tentative insertion transaction:", JSON.stringify({
       user_id: user.id,
       type: fund_share_id ? "share_purchase" : "deposit",
@@ -131,7 +127,7 @@ Deno.serve(async (req: Request) => {
 
     console.log("Réponse FedaPay OK:", JSON.stringify(fedapayData).substring(0, 200));
 
-const fedapayId = fedapayData["v1/transaction"]?.id;
+    const fedapayId = fedapayData["v1/transaction"]?.id;
     if (!fedapayId) {
       console.error("Structure réponse FedaPay inattendue:", JSON.stringify(fedapayData));
       return new Response(JSON.stringify({ error: "ID FedaPay manquant" }), { status: 502, headers: corsHeaders });
@@ -146,7 +142,7 @@ const fedapayId = fedapayData["v1/transaction"]?.id;
     });
 
     const tokenData = await tokenResponse.json();
-const paymentUrl = `https://sandbox-process.fedapay.com/?token=${tokenData.token}`;
+    const paymentUrl = `https://sandbox-process.fedapay.com/?token=${tokenData.token}`;
 
     console.log("Lien paiement généré pour:", transactionId);
 
