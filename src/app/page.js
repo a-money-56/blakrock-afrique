@@ -49,12 +49,27 @@ export default function Home() {
   const [fDepot, setFDepot] = useState({ montant: "", moyen: "" });
   const [fRetrait, setFRetrait] = useState({ montant: "", moyen: "", numero: "" });
   const [fAmbassadeur, setFAmbassadeur] = useState({ nom: "", anniversaire: "", sexe: "", pays: "", ville: "", photo: null, piece: null });
+  
+  // NOUVEAU : État pour le code de parrainage
+  const [codeParrainage, setCodeParrainage] = useState("");
 
   const [erreur, setErreur] = useState("");
   const [succes, setSucces] = useState("");
   const [chargement, setChargement] = useState(false);
   const [etapeInscription, setEtapeInscription] = useState(1);
   const logoRef = useRef(null);
+
+  // ── Détecter le code de parrainage dans l'URL (?ref=XXXX)
+  useEffect(() => {
+    if (typeof window !== "undefined") {
+      const urlParams = new URLSearchParams(window.location.search);
+      const refCode = urlParams.get('ref');
+      if (refCode) {
+        console.log("Code de parrainage détecté dans l'URL:", refCode);
+        setCodeParrainage(refCode.toUpperCase());
+      }
+    }
+  }, []);
 
   // ── Auth au chargement
   useEffect(() => {
@@ -157,7 +172,7 @@ export default function Home() {
 
   const fermer = () => { setOverlay(null); setErreur(""); setSucces(""); };
 
-  // ── Inscription
+  // ── Inscription (MODIFIÉE POUR LE PARRAINAGE)
   const inscrire = async (e) => {
     e.preventDefault();
     setErreur("");
@@ -167,6 +182,25 @@ export default function Home() {
     if (fInscription.motdepasse !== fInscription.motdepasse2) { setErreur("Les mots de passe ne correspondent pas."); return; }
 
     setChargement(true);
+    
+    // 1. Vérifier le code de parrainage s'il est fourni
+    let parrainId = null;
+    if (codeParrainage && codeParrainage.trim().length >= 6) {
+      const cleanCode = codeParrainage.trim().toUpperCase();
+      const { data: parrainData, error: parrainError } = await supabase
+        .from('profiles')
+        .select('id')
+        .eq('referral_code', cleanCode)
+        .single();
+      
+      if (parrainError || !parrainData) {
+        setChargement(false);
+        setErreur("Code de parrainage invalide ou introuvable.");
+        return;
+      }
+      parrainId = parrainData.id;
+    }
+
     const { data, error } = await supabase.auth.signUp({
       email: fInscription.email,
       password: fInscription.motdepasse,
@@ -174,8 +208,22 @@ export default function Home() {
         data: { phone_number: fInscription.telephone }
       }
     });
+    
+    if (error) { 
+      setChargement(false);
+      setErreur(error.message); 
+      return; 
+    }
+
+    // 2. Mettre à jour le profil avec le parrain (le trigger a normalement déjà créé la ligne)
+    if (data?.user && parrainId) {
+      await supabase
+        .from('profiles')
+        .update({ referred_by: parrainId })
+        .eq('id', data.user.id);
+    }
+
     setChargement(false);
-    if (error) { setErreur(error.message); return; }
     setEtapeInscription(2);
   };
 
@@ -215,89 +263,63 @@ export default function Home() {
     setTimeout(() => setSucces(""), 2000);
   };
 
+  const acheterPack = async (pack) => {
+    console.log("Pack sélectionné:", pack);
+    setErreur("");
+    setSucces("");
+    setChargement(true);
 
-const acheterPack = async (pack) => {
-    console.log("Pack sélectionné:", pack); // ← AJOUTE CETTE LIGNE
-
-  setErreur("");
-  setSucces("");
-  setChargement(true);
-
-  try {
-    // 1. Forcer le refresh du token
-    const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
-    
-    if (refreshError || !refreshData?.session) {
-      console.error("Erreur refresh:", refreshError);
-      setErreur("Session expirée. Veuillez vous reconnecter.");
-      setChargement(false);
-      fermer();
-      setTimeout(() => ouvrir("connexion"), 100);
-      return;
-    }
-
-    const token = refreshData.session.access_token;
-    console.log("Token refreshé:", token.substring(0, 20) + "...");
-
-    // 2. Appeler l'Edge Function
-    const response = await fetch(
-      `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/buy-pack`,
-      {
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json",
-          "Authorization": `Bearer ${token}`,
-          "apikey": process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-        },
-        body: JSON.stringify({
-          fund_share_id: pack.id,
-        }),
+    try {
+      const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+      if (refreshError || !refreshData?.session) {
+        console.error("Erreur refresh:", refreshError);
+        setErreur("Session expirée. Veuillez vous reconnecter.");
+        setChargement(false);
+        fermer();
+        setTimeout(() => ouvrir("connexion"), 100);
+        return;
       }
-    );
 
-    const data = await response.json();
-    console.log("Réponse buy-pack:", data);
+      const token = refreshData.session.access_token;
+      const response = await fetch(
+        `${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/buy-pack`,
+        {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            "Authorization": `Bearer ${token}`,
+            "apikey": process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+          },
+          body: JSON.stringify({ fund_share_id: pack.id }),
+        }
+      );
 
-    if (!response.ok || data.error) {
-      setErreur(data.error || "Erreur lors de l'achat du pack.");
-      setChargement(false);
-      return;
+      const data = await response.json();
+      if (!response.ok || data.error) {
+        setErreur(data.error || "Erreur lors de l'achat du pack.");
+        setChargement(false);
+        return;
+      }
+
+      setSucces("✅ Pack acheté avec succès !");
+      chargerProfil(refreshData.session.user, token);
+      setTimeout(() => { fermer(); setSucces(""); }, 2000);
+    } catch (err) {
+      console.error("Erreur achat pack:", err);
+      setErreur("Erreur réseau. Réessayez.");
     }
+    setChargement(false);
+  };
 
-    setSucces("✅ Pack acheté avec succès !");
-    chargerProfil(refreshData.session.user, token);
-    
-    setTimeout(() => {
-      fermer();
-      setSucces("");
-    }, 2000);
-
-  } catch (err) {
-    console.error("Erreur achat pack:", err);
-    setErreur("Erreur réseau. Réessayez.");
-  }
-  setChargement(false);
-};
-
-
-// ── Initier un paiement via FedaPay
   const initierPaiement = async () => {
     setErreur("");
-    if (!fDepot.montant || !fDepot.moyen) {
-      setErreur("Remplissez tous les champs.");
-      return;
-    }
-    if (Number(fDepot.montant) < 2000) {
-      setErreur("Montant minimum : 2 000 FCFA.");
-      return;
-    }
+    if (!fDepot.montant || !fDepot.moyen) { setErreur("Remplissez tous les champs."); return; }
+    if (Number(fDepot.montant) < 2000) { setErreur("Montant minimum : 2 000 FCFA."); return; }
 
     setChargement(true);
     try {
-      // Refresh du token pour éviter les tokens expirés
       const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
       const token = refreshData?.session?.access_token;
-
       if (refreshError || !token) {
         setErreur("Session expirée. Veuillez vous reconnecter.");
         setChargement(false);
@@ -324,23 +346,15 @@ const acheterPack = async (pack) => {
       );
 
       const data = await response.json();
-
       if (!response.ok || data.error) {
         setErreur(data.error || "Erreur lors de l'initiation du paiement.");
         setChargement(false);
         return;
       }
 
-      // Redirection vers la page de paiement FedaPay
       window.open(data.payment_url, "_blank");
       setSucces("Redirection vers la page de paiement sécurisée...");
-      
-      // Réinitialiser le formulaire après un délai
-      setTimeout(() => {
-        setFDepot({ montant: "", moyen: "" });
-        fermer();
-      }, 2000);
-
+      setTimeout(() => { setFDepot({ montant: "", moyen: "" }); fermer(); }, 2000);
     } catch (err) {
       console.error("Erreur réseau:", err);
       setErreur("Erreur réseau. Réessayez.");
@@ -348,24 +362,14 @@ const acheterPack = async (pack) => {
     setChargement(false);
   };
 
-  // ── Demander un retrait
-const demanderRetrait = async () => {
-  setErreur("");
-  if (!fRetrait.montant || !fRetrait.moyen || !fRetrait.numero) {
-    setErreur("Remplissez tous les champs.");
-    return;
-  }
-  if (Number(fRetrait.montant) < 1000) {
-    setErreur("Montant minimum : 1 000 FCFA.");
-    return;
-  }
+  const demanderRetrait = async () => {
+    setErreur("");
+    if (!fRetrait.montant || !fRetrait.moyen || !fRetrait.numero) { setErreur("Remplissez tous les champs."); return; }
+    if (Number(fRetrait.montant) < 1000) { setErreur("Montant minimum : 1 000 FCFA."); return; }
 
-  setChargement(true);
-  try {
-    // Insérer directement via le client Supabase (RLS vérifiera les permissions)
-    const { error: insertError } = await supabase
-      .from("transactions")
-      .insert({
+    setChargement(true);
+    try {
+      const { error: insertError } = await supabase.from("transactions").insert({
         user_id: user.id,
         type: "withdrawal",
         amount: Number(fRetrait.montant),
@@ -376,39 +380,28 @@ const demanderRetrait = async () => {
         numero_reception: fRetrait.numero,
       });
 
-    if (insertError) {
-      console.error("Erreur insertion retrait:", insertError);
-      // Si le trigger rejette à cause du solde
-      if (insertError.message.toLowerCase().includes("solde") || 
-          insertError.code === "P0001") {
-        setErreur("Solde insuffisant pour ce retrait.");
-      } else {
-        setErreur("Erreur lors de la demande de retrait.");
+      if (insertError) {
+        if (insertError.message.toLowerCase().includes("solde") || insertError.code === "P0001") {
+          setErreur("Solde insuffisant pour ce retrait.");
+        } else {
+          setErreur("Erreur lors de la demande de retrait.");
+        }
+        setChargement(false);
+        return;
       }
-      setChargement(false);
-      return;
-    }
 
-    setSucces("✅ Demande de retrait enregistrée ! Elle sera traitée sous peu.");
-    setFRetrait({ montant: "", moyen: "", numero: "" });
-    
-    // Recharger le profil pour mettre à jour le solde affiché
-    const { data: { session } } = await supabase.auth.getSession();
-    if (session) {
-      chargerProfil(session.user, session.access_token);
+      setSucces("✅ Demande de retrait enregistrée ! Elle sera traitée sous peu.");
+      setFRetrait({ montant: "", moyen: "", numero: "" });
+      const { data: { session } } = await supabase.auth.getSession();
+      if (session) chargerProfil(session.user, session.access_token);
+      setTimeout(() => { fermer(); setSucces(""); }, 2000);
+    } catch (err) {
+      console.error("Erreur réseau:", err);
+      setErreur("Erreur réseau. Réessayez.");
     }
-    
-    setTimeout(() => {
-      fermer();
-      setSucces("");
-    }, 2000);
+    setChargement(false);
+  };
 
-  } catch (err) {
-    console.error("Erreur réseau:", err);
-    setErreur("Erreur réseau. Réessayez.");
-  }
-  setChargement(false);
-};
   return (
     <>
       <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -417,17 +410,10 @@ const demanderRetrait = async () => {
       
       <style>{`
         :root {
-          --bg: #F2F2F7;
-          --blanc: #FFFFFF;
-          --noir: #111111;
-          --gris: #8E8E93;
-          --gris-clair: #E5E5EA;
-          --or: #F0A500;
-          --or-pale: #F7C94B;
-          --vert: #22c55e;
-          --rouge: #ef4444;
-          --ombre: 0 4px 24px rgba(0,0,0,0.08);
-          --ombre-lg: 0 8px 40px rgba(0,0,0,0.14);
+          --bg: #F2F2F7; --blanc: #FFFFFF; --noir: #111111; --gris: #8E8E93;
+          --gris-clair: #E5E5EA; --or: #F0A500; --or-pale: #F7C94B;
+          --vert: #22c55e; --rouge: #ef4444;
+          --ombre: 0 4px 24px rgba(0,0,0,0.08); --ombre-lg: 0 8px 40px rgba(0,0,0,0.14);
           --font: 'Inter', system-ui, sans-serif;
         }
         *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
@@ -436,220 +422,94 @@ const demanderRetrait = async () => {
         button { font-family: var(--font); cursor: pointer; }
         a { color: inherit; text-decoration: none; }
         input, select { font-family: var(--font); }
-
-        /* ── HEADER ── */
-        .header {
-          position: fixed; top: 0; left: 0; right: 0; z-index: 50;
-          display: flex; align-items: center; justify-content: space-between;
-          padding: 1rem 2rem;
-          background: var(--blanc);
-          border-bottom: 1px solid var(--gris-clair);
-        }
-        .logo-btn {
-          background: none; border: none; cursor: pointer;
-          font-size: 1.5rem; font-weight: 800; letter-spacing: -.03em;
-          color: var(--noir); padding: 0; position: relative;
-        }
+        .header { position: fixed; top: 0; left: 0; right: 0; z-index: 50; display: flex; align-items: center; justify-content: space-between; padding: 1rem 2rem; background: var(--blanc); border-bottom: 1px solid var(--gris-clair); }
+        .logo-btn { background: none; border: none; cursor: pointer; font-size: 1.5rem; font-weight: 800; letter-spacing: -.03em; color: var(--noir); padding: 0; position: relative; }
         .logo-btn span { color: var(--or); }
-        .logo-popup {
-          position: absolute; top: calc(100% + .75rem); left: 0;
-          background: var(--blanc); border-radius: 12px;
-          box-shadow: var(--ombre-lg); padding: 1.25rem 1.5rem;
-          min-width: 220px; z-index: 200;
-          border: 1px solid var(--gris-clair);
-          text-align: left;
-        }
+        .logo-popup { position: absolute; top: calc(100% + .75rem); left: 0; background: var(--blanc); border-radius: 12px; box-shadow: var(--ombre-lg); padding: 1.25rem 1.5rem; min-width: 220px; z-index: 200; border: 1px solid var(--gris-clair); text-align: left; }
         .logo-popup-item { display: flex; align-items: center; gap: .75rem; padding: .5rem 0; border-bottom: 1px solid var(--gris-clair); }
         .logo-popup-item:last-child { border-bottom: none; }
         .logo-popup-item .lbl { font-size: .75rem; color: var(--gris); font-weight: 500; }
         .logo-popup-item .val { font-size: 1rem; font-weight: 700; color: var(--noir); }
         .drop-icon { font-size: 1.4rem; }
         .header-r { display: flex; align-items: center; gap: 1rem; }
-        .btn-auth {
-          background: none; border: 1px solid var(--gris-clair);
-          padding: .5rem 1.25rem; font-size: .875rem; font-weight: 500;
-          color: var(--noir); border-radius: 8px; transition: background .15s;
-        }
+        .btn-auth { background: none; border: 1px solid var(--gris-clair); padding: .5rem 1.25rem; font-size: .875rem; font-weight: 500; color: var(--noir); border-radius: 8px; transition: background .15s; }
         .btn-auth:hover { background: var(--gris-clair); }
         .btn-auth.or { background: var(--or); border-color: var(--or); color: var(--blanc); font-weight: 600; }
         .btn-auth.or:hover { background: var(--or-pale); border-color: var(--or-pale); }
-
-        .profil-btn {
-          width: 2.5rem; height: 2.5rem; border-radius: 50%;
-          background: var(--gris-clair); border: none;
-          display: flex; align-items: center; justify-content: center;
-          font-size: 1.1rem; position: relative; transition: background .15s;
-        }
+        .profil-btn { width: 2.5rem; height: 2.5rem; border-radius: 50%; background: var(--gris-clair); border: none; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; position: relative; transition: background .15s; }
         .profil-btn:hover { background: #D1D1D6; }
-        .profil-dot {
-          position: absolute; bottom: 2px; right: 2px;
-          width: 10px; height: 10px; border-radius: 50%;
-          background: var(--vert); border: 2px solid var(--blanc);
-        }
-
-        /* ── MAIN ── */
-        .main {
-          min-height: 100vh;
-          display: flex; flex-direction: column; align-items: center; justify-content: center;
-          padding: 6rem 1.5rem 2rem;
-        }
-
-        .carte-centrale {
-          background: var(--blanc); border-radius: 20px;
-          box-shadow: var(--ombre-lg); padding: 3.5rem 3rem;
-          width: 100%; max-width: 700px; text-align: center;
-          position: relative;
-        }
-        .solde-label {
-          font-size: .75rem; font-weight: 600; color: var(--gris);
-          letter-spacing: .12em; text-transform: uppercase;
-          display: flex; align-items: center; justify-content: center; gap: .5rem;
-          margin-bottom: 1rem;
-        }
+        .profil-dot { position: absolute; bottom: 2px; right: 2px; width: 10px; height: 10px; border-radius: 50%; background: var(--vert); border: 2px solid var(--blanc); }
+        .main { min-height: 100vh; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: 6rem 1.5rem 2rem; }
+        .carte-centrale { background: var(--blanc); border-radius: 20px; box-shadow: var(--ombre-lg); padding: 3.5rem 3rem; width: 100%; max-width: 700px; text-align: center; position: relative; }
+        .solde-label { font-size: .75rem; font-weight: 600; color: var(--gris); letter-spacing: .12em; text-transform: uppercase; display: flex; align-items: center; justify-content: center; gap: .5rem; margin-bottom: 1rem; }
         .oeil-btn { background: none; border: none; font-size: 1rem; color: var(--gris); cursor: pointer; padding: 0; }
-        .solde-val {
-          font-size: clamp(2.8rem, 7vw, 5rem); font-weight: 900;
-          color: var(--noir); letter-spacing: -.03em;
-          line-height: 1; margin-bottom: .25rem;
-          cursor: pointer; transition: opacity .2s;
-          display: flex; align-items: baseline; justify-content: center; gap: .75rem;
-        }
+        .solde-val { font-size: clamp(2.8rem, 7vw, 5rem); font-weight: 900; color: var(--noir); letter-spacing: -.03em; line-height: 1; margin-bottom: .25rem; cursor: pointer; transition: opacity .2s; display: flex; align-items: baseline; justify-content: center; gap: .75rem; }
         .solde-val:hover { opacity: .75; }
         .solde-devise { font-size: clamp(1.5rem, 4vw, 2.8rem); font-weight: 700; color: var(--gris); }
-        .solde-hint {
-          display: flex; align-items: center; justify-content: center; gap: .75rem;
-          font-size: .8125rem; color: var(--gris); margin: 1.5rem 0 0;
-        }
+        .solde-hint { display: flex; align-items: center; justify-content: center; gap: .75rem; font-size: .8125rem; color: var(--gris); margin: 1.5rem 0 0; }
         .hint-line { flex: 1; height: 1px; background: var(--or); opacity: .4; max-width: 80px; }
         .hint-chevron { display: block; text-align: center; color: var(--gris); font-size: .75rem; margin-top: .5rem; }
-
         .actions { display: flex; gap: 1rem; justify-content: center; margin: 2.5rem 0 0; flex-wrap: wrap; }
-        .action-btn {
-          display: flex; align-items: center; gap: .6rem;
-          padding: 1rem 2.5rem; font-size: .9375rem; font-weight: 700;
-          border-radius: 10px; border: none; transition: all .15s;
-          letter-spacing: .04em; text-transform: uppercase;
-        }
+        .action-btn { display: flex; align-items: center; gap: .6rem; padding: 1rem 2.5rem; font-size: .9375rem; font-weight: 700; border-radius: 10px; border: none; transition: all .15s; letter-spacing: .04em; text-transform: uppercase; }
         .action-btn.depot { background: var(--or); color: var(--blanc); }
         .action-btn.depot:hover { background: var(--or-pale); transform: translateY(-1px); box-shadow: 0 4px 12px rgba(240,165,0,.3); }
         .action-btn.retrait { background: var(--blanc); color: var(--noir); border: 1.5px solid var(--gris-clair); }
         .action-btn.retrait:hover { border-color: var(--noir); transform: translateY(-1px); }
         .action-btn.acheter { background: var(--noir); color: var(--blanc); }
         .action-btn.acheter:hover { background: #333; transform: translateY(-1px); }
-
-        .footer-pay {
-          margin-top: 3rem; text-align: center;
-          width: 100%; max-width: 700px;
-        }
+        .footer-pay { margin-top: 3rem; text-align: center; width: 100%; max-width: 700px; }
         .footer-pay p { font-size: .8rem; color: var(--gris); font-weight: 500; margin-bottom: 1rem; letter-spacing: .06em; text-transform: uppercase; }
         .pay-logos { display: flex; align-items: center; justify-content: center; gap: 2rem; flex-wrap: wrap; }
         .pay-logo { display: flex; align-items: center; gap: .4rem; font-size: .9rem; font-weight: 700; }
-        .pay-logo .ico { width: 2rem; height: 2rem; border-radius: 8px; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; }
         .ico-img { width: 2rem; height: 2rem; object-fit: contain; }
-        .momo-color { color: #F0A500; }
-        .om-color { color: #FF6600; }
-        .wave-color { color: #1E3A5F; }
-        .pp-color { color: #003087; }
+        .momo-color { color: #F0A500; } .om-color { color: #FF6600; } .wave-color { color: #1E3A5F; }
         .footer-copy { font-size: .75rem; color: var(--gris); margin-top: 2rem; text-align: center; }
-
-        /* ══════════════════════════════════════════
-        SYSTÈME D'OVERLAY
-        ═══════════════════════════════════════════ */
-        .ov-fond {
-          position: fixed; inset: 0; z-index: 300;
-          background: rgba(0,0,0,.5);
-          backdrop-filter: blur(4px);
-          display: flex; align-items: center; justify-content: center;
-          padding: 1.5rem;
-          animation: fadeIn .18s ease;
-        }
+        .ov-fond { position: fixed; inset: 0; z-index: 300; background: rgba(0,0,0,.5); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 1.5rem; animation: fadeIn .18s ease; }
         @keyframes fadeIn { from{opacity:0} to{opacity:1} }
-        .ov-box {
-          background: var(--blanc); border-radius: 16px;
-          box-shadow: var(--ombre-lg);
-          width: 100%; max-width: 460px;
-          padding: 2.5rem; position: relative;
-          animation: slideUp .22s ease;
-          max-height: 90vh; overflow-y: auto;
-        }
+        .ov-box { background: var(--blanc); border-radius: 16px; box-shadow: var(--ombre-lg); width: 100%; max-width: 460px; padding: 2.5rem; position: relative; animation: slideUp .22s ease; max-height: 90vh; overflow-y: auto; }
         .ov-box.large { max-width: 900px; }
         .ov-box.profil-box { max-width: 340px; padding: 1.75rem; }
         @keyframes slideUp { from{opacity:0;transform:translateY(12px)} to{opacity:1;transform:none} }
-        .ov-close {
-          position: absolute; top: 1.25rem; right: 1.25rem;
-          background: var(--gris-clair); border: none;
-          width: 2rem; height: 2rem; border-radius: 50%;
-          font-size: .9rem; color: var(--gris);
-          display: flex; align-items: center; justify-content: center;
-          transition: background .15s;
-        }
+        .ov-close { position: absolute; top: 1.25rem; right: 1.25rem; background: var(--gris-clair); border: none; width: 2rem; height: 2rem; border-radius: 50%; font-size: .9rem; color: var(--gris); display: flex; align-items: center; justify-content: center; transition: background .15s; }
         .ov-close:hover { background: #D1D1D6; color: var(--noir); }
-
         .ov-logo { font-size: 1.1rem; font-weight: 800; letter-spacing: -.02em; margin-bottom: 1.75rem; display: block; }
         .ov-logo span { color: var(--or); }
         .ov-h { font-size: 1.5rem; font-weight: 800; margin-bottom: .35rem; letter-spacing: -.02em; }
         .ov-sub { font-size: .875rem; color: var(--gris); margin-bottom: 1.75rem; }
         .ov-sub button { background: none; border: none; color: var(--or); font-size: .875rem; font-weight: 600; padding: 0; }
-
         .of { display: flex; flex-direction: column; gap: .9rem; }
         .oc { display: flex; flex-direction: column; gap: .35rem; }
         .oc label { font-size: .72rem; font-weight: 600; color: var(--gris); letter-spacing: .08em; text-transform: uppercase; }
-        .oc input, .oc select, .oc textarea {
-          background: var(--bg); border: 1.5px solid var(--gris-clair);
-          color: var(--noir); padding: .8rem 1rem; border-radius: 8px;
-          font-size: .9375rem; outline: none; transition: border-color .15s; width: 100%;
-          appearance: none;
-        }
+        .oc input, .oc select, .oc textarea { background: var(--bg); border: 1.5px solid var(--gris-clair); color: var(--noir); padding: .8rem 1rem; border-radius: 8px; font-size: .9375rem; outline: none; transition: border-color .15s; width: 100%; appearance: none; }
         .oc input::placeholder, .oc textarea::placeholder { color: #B0B0B8; }
         .oc input:focus, .oc select:focus, .oc textarea:focus { border-color: var(--or); }
-
         .o-err { background: #FEF2F2; border: 1px solid #FECACA; color: var(--rouge); padding: .75rem 1rem; border-radius: 8px; font-size: .875rem; }
         .o-ok-msg { background: #F0FDF4; border: 1px solid #BBF7D0; color: #16a34a; padding: .75rem 1rem; border-radius: 8px; font-size: .875rem; }
-
-        .obtn {
-          background: var(--or); color: var(--blanc);
-          padding: .9rem; font-weight: 700; font-size: .9375rem;
-          border: none; border-radius: 8px; width: 100%;
-          transition: background .15s; margin-top: .25rem;
-          display: flex; align-items: center; justify-content: center; gap: .5rem;
-        }
+        .obtn { background: var(--or); color: var(--blanc); padding: .9rem; font-weight: 700; font-size: .9375rem; border: none; border-radius: 8px; width: 100%; transition: background .15s; margin-top: .25rem; display: flex; align-items: center; justify-content: center; gap: .5rem; }
         .obtn:hover:not(:disabled) { background: var(--or-pale); }
         .obtn:disabled { opacity: .6; cursor: not-allowed; }
         .obtn.noir { background: var(--noir); }
         .obtn.noir:hover:not(:disabled) { background: #333; }
-
         @keyframes spin { to{transform:rotate(360deg)} }
         .spin { width:1rem;height:1rem;border:2px solid rgba(255,255,255,.3);border-top-color:#fff;border-radius:50%;animation:spin .7s linear infinite; }
-
         .omention { font-size:.72rem;color:var(--gris);line-height:1.6;margin-top:.25rem; }
         .omention a { color:var(--or);cursor:pointer; }
-
         .profil-user { display:flex;flex-direction:column;gap:.2rem;padding-bottom:1rem;margin-bottom:1rem;border-bottom:1px solid var(--gris-clair); }
         .profil-nom { font-size:1rem;font-weight:700; }
         .profil-info { font-size:.8125rem;color:var(--gris); }
         .profil-menu { display:flex;flex-direction:column;gap:.25rem; }
-        .profil-item {
-          display:flex;align-items:center;gap:.75rem;
-          padding:.7rem .5rem;border-radius:8px;background:none;border:none;
-          font-size:.875rem;color:var(--noir);transition:background .15s;width:100%;text-align:left;
-        }
+        .profil-item { display:flex;align-items:center;gap:.75rem; padding:.7rem .5rem;border-radius:8px;background:none;border:none; font-size:.875rem;color:var(--noir);transition:background .15s;width:100%;text-align:left; }
         .profil-item:hover { background:var(--bg); }
         .profil-item.rouge { color:var(--rouge); }
         .profil-item .pi { width:1.5rem;text-align:center;font-size:1rem; }
-
         .hist-table { width:100%;border-collapse:collapse;margin-top:.5rem; }
         .hist-table th { font-size:.7rem;font-weight:600;color:var(--gris);text-transform:uppercase;letter-spacing:.08em;padding:.6rem .75rem;text-align:left;border-bottom:1px solid var(--gris-clair); }
         .hist-table td { padding:.8rem .75rem;font-size:.875rem;border-bottom:1px solid var(--gris-clair); }
         .hist-table tr:last-child td { border-bottom:none; }
         .badge { font-size:.7rem;font-weight:600;padding:.2rem .6rem;border-radius:99px;display:inline-block; }
         .td-amt { font-weight:700;text-align:right; }
-
         .packs-grid { display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:1rem;margin-top:1rem; }
-        .pack-card {
-          background:var(--bg);border-radius:12px;padding:1.25rem;
-          border:2px solid transparent;transition:all .2s;text-align:center;
-          cursor:pointer;
-        }
+        .pack-card { background:var(--bg);border-radius:12px;padding:1.25rem; border:2px solid transparent;transition:all .2s;text-align:center; cursor:pointer; }
         .pack-card:hover,.pack-card.selected { border-color:var(--or);background:var(--blanc);box-shadow:var(--ombre); }
         .pack-nom { font-size:.75rem;font-weight:700;text-transform:uppercase;letter-spacing:.08em;color:var(--gris);margin-bottom:.5rem; }
         .pack-barils { font-size:1.5rem;font-weight:900;color:var(--noir);margin-bottom:.2rem; }
@@ -660,38 +520,19 @@ const demanderRetrait = async () => {
         .pack-details strong { color:var(--noir); }
         .pack-acheter { background:var(--or);color:var(--blanc);border:none;border-radius:8px;padding:.6rem 1rem;font-weight:700;font-size:.8rem;width:100%;margin-top:.75rem;transition:background .15s; }
         .pack-acheter:hover { background:var(--or-pale); }
-
         .moyens-grid { display:grid;grid-template-columns:repeat(2,1fr);gap:.75rem;margin-top:.5rem; }
-        .moyen-btn {
-          display:flex;align-items:center;gap:.75rem;
-          padding:1rem;border-radius:10px;border:1.5px solid var(--gris-clair);
-          background:var(--blanc);transition:all .15s;font-size:.875rem;font-weight:600;
-        }
+        .moyen-btn { display:flex;align-items:center;gap:.75rem; padding:1rem;border-radius:10px;border:1.5px solid var(--gris-clair); background:var(--blanc);transition:all .15s;font-size:.875rem;font-weight:600; }
         .moyen-btn:hover,.moyen-btn.selected { border-color:var(--or);background:#FFFBF0; }
         .moyen-ico { font-size:1.5rem; }
         .moyen-img { width:1.5rem; height:1.5rem; object-fit:contain; }
-
-        .parrainage-lien {
-          background:var(--bg);border:1.5px solid var(--gris-clair);
-          border-radius:8px;padding:.8rem 1rem;
-          font-size:.8125rem;color:var(--gris);
-          word-break:break-all;margin:1rem 0;
-          font-family:monospace;
-        }
-
+        .parrainage-lien { background:var(--bg);border:1.5px solid var(--gris-clair); border-radius:8px;padding:.8rem 1rem; font-size:.8125rem;color:var(--gris); word-break:break-all;margin:1rem 0; font-family:monospace; }
         .of-row { display:grid;grid-template-columns:1fr 1fr;gap:.9rem; }
-        .upload-zone {
-          border:1.5px dashed var(--gris-clair);border-radius:8px;
-          padding:1.5rem;text-align:center;cursor:pointer;
-          transition:border-color .15s;background:var(--bg);
-        }
+        .upload-zone { border:1.5px dashed var(--gris-clair);border-radius:8px; padding:1.5rem;text-align:center;cursor:pointer; transition:border-color .15s;background:var(--bg); }
         .upload-zone:hover { border-color:var(--or); }
         .upload-ico { font-size:1.5rem;margin-bottom:.4rem; }
         .upload-lbl { font-size:.8rem;color:var(--gris); }
-
         .o-confirm { display:flex;flex-direction:column;align-items:flex-start;gap:1rem; }
         .check-cercle { width:3rem;height:3rem;border-radius:50%;background:#F0FDF4;border:2px solid var(--vert);display:flex;align-items:center;justify-content:center;color:var(--vert);font-size:1.2rem; }
-
         @media(max-width:600px){
           .header { padding:1rem; }
           .carte-centrale { padding:2.5rem 1.5rem; border-radius:16px; }
@@ -724,6 +565,24 @@ const demanderRetrait = async () => {
                     <div className="oc"><label>Téléphone</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} /></div>
                     <div className="oc"><label>Mot de passe *</label><input type="password" placeholder="Minimum 8 caractères" value={fInscription.motdepasse || ""} onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})} /></div>
                     <div className="oc"><label>Confirmer le mot de passe *</label><input type="password" placeholder="Répétez le mot de passe" value={fInscription.motdepasse2 || ""} onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})} /></div>
+                    
+                    {/* NOUVEAU : Champ Code de Parrainage */}
+                    <div className="oc">
+                      <label>Code de parrainage (Optionnel)</label>
+                      <input 
+                        type="text" 
+                        placeholder="Ex: A1B2C3D4" 
+                        value={codeParrainage} 
+                        onChange={e => setCodeParrainage(e.target.value.toUpperCase())}
+                        style={{textTransform: 'uppercase'}}
+                      />
+                      {codeParrainage && (
+                        <small style={{color: "#22c55e", fontSize: "0.75rem", marginTop: "4px", display: "block"}}>
+                          ✅ Code pré-rempli depuis le lien
+                        </small>
+                      )}
+                    </div>
+
                     {erreur && <div className="o-err">{erreur}</div>}
                     <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Créer mon compte →"}</button>
                     <p className="omention">En créant un compte, vous acceptez nos <a>Conditions d&apos;utilisation</a>.</p>
@@ -915,7 +774,7 @@ const demanderRetrait = async () => {
               <h2 className="ov-h">Acheter des barils</h2>
               <p className="ov-sub" style={{marginBottom:"1.5rem"}}>1 baril = 1 action Dangote = 200 FCFA · Minimum 10 barils</p>
               {erreur && <div className="o-err" style={{marginBottom:"1rem"}}>{erreur}</div>}
-{succes && <div className="o-ok-msg" style={{marginBottom:"1rem"}}>{succes}</div>}
+              {succes && <div className="o-ok-msg" style={{marginBottom:"1rem"}}>{succes}</div>}
               <div className="packs-grid">
                 {plans.map(pack => (
                   <div key={pack.id} className="pack-card">
@@ -925,16 +784,7 @@ const demanderRetrait = async () => {
                         <p className="pack-barils">{pack.barils} <span>barils</span></p>  
                       </div>
                       {pack.image_url && (
-                        <img 
-                          src={pack.image_url} 
-                          alt={pack.nom} 
-                          style={{
-                            width: "80px",
-                            height: "80px",
-                            objectFit: "cover",
-                            borderRadius: "8px"
-                          }} 
-                        />
+                        <img src={pack.image_url} alt={pack.nom} style={{width: "80px", height: "80px", objectFit: "cover", borderRadius: "8px"}} />
                       )}
                     </div>
                     <p className="pack-prix">{fmt(pack.price)} FCFA</p>
@@ -945,9 +795,8 @@ const demanderRetrait = async () => {
                       <span><span>Taux</span><strong>{pack.rate_of_return}%</strong></span>
                       <span><span>Tirages</span><strong>{pack.number_of_draws}</strong></span>
                     </div>
-<button className="pack-acheter" onClick={() => acheterPack(pack)}>
-  Acheter →
-</button>                  </div>
+                    <button className="pack-acheter" onClick={() => acheterPack(pack)}>Acheter →</button>
+                  </div>
                 ))}
               </div>
             </div>
