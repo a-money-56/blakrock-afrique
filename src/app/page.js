@@ -49,6 +49,11 @@ export default function Home() {
   const [fDepot, setFDepot] = useState({ montant: "", moyen: "" });
   const [fRetrait, setFRetrait] = useState({ montant: "", moyen: "", numero: "" });
   const [fAmbassadeur, setFAmbassadeur] = useState({ nom: "", anniversaire: "", sexe: "", pays: "", ville: "", photo: null, piece: null });
+    // États pour afficher/masquer les mots de passe
+  const [showPwdInsc, setShowPwdInsc] = useState(false);
+  const [showPwdInsc2, setShowPwdInsc2] = useState(false);
+  const [showPwdConn, setShowPwdConn] = useState(false);
+
   
   // NOUVEAU : État pour le code de parrainage
   const [codeParrainage, setCodeParrainage] = useState("");
@@ -483,6 +488,16 @@ export default function Home() {
         .oc input, .oc select, .oc textarea { background: var(--bg); border: 1.5px solid var(--gris-clair); color: var(--noir); padding: .8rem 1rem; border-radius: 8px; font-size: .9375rem; outline: none; transition: border-color .15s; width: 100%; appearance: none; }
         .oc input::placeholder, .oc textarea::placeholder { color: #B0B0B8; }
         .oc input:focus, .oc select:focus, .oc textarea:focus { border-color: var(--or); }
+                /* --- Toggle Mot de passe --- */
+        .pwd-wrapper { position: relative; width: 100%; }
+        .pwd-wrapper input { padding-right: 2.5rem; } /* Espace pour l'icône */
+        .pwd-toggle {
+          position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
+          background: none; border: none; cursor: pointer; color: var(--gris);
+          padding: 4px; display: flex; align-items: center; justify-content: center;
+          border-radius: 4px; transition: all 0.15s;
+        }
+        .pwd-toggle:hover { background: var(--gris-clair); color: var(--noir); }
         .o-err { background: #FEF2F2; border: 1px solid #FECACA; color: var(--rouge); padding: .75rem 1rem; border-radius: 8px; font-size: .875rem; }
         .o-ok-msg { background: #F0FDF4; border: 1px solid #BBF7D0; color: #16a34a; padding: .75rem 1rem; border-radius: 8px; font-size: .875rem; }
         .obtn { background: var(--or); color: var(--blanc); padding: .9rem; font-weight: 700; font-size: .9375rem; border: none; border-radius: 8px; width: 100%; transition: background .15s; margin-top: .25rem; display: flex; align-items: center; justify-content: center; gap: .5rem; }
@@ -563,8 +578,34 @@ export default function Home() {
                   <form className="of" onSubmit={inscrire}>
                     <div className="oc"><label>Email *</label><input type="email" placeholder="vous@exemple.com" value={fInscription.email} onChange={e => setFInscription({...fInscription, email: e.target.value})} /></div>
                     <div className="oc"><label>Téléphone</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} /></div>
-                    <div className="oc"><label>Mot de passe *</label><input type="password" placeholder="Minimum 8 caractères" value={fInscription.motdepasse || ""} onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})} /></div>
-                    <div className="oc"><label>Confirmer le mot de passe *</label><input type="password" placeholder="Répétez le mot de passe" value={fInscription.motdepasse2 || ""} onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})} /></div>
+                    <div className="oc">
+                      <label>Mot de passe *</label>
+                      <div className="pwd-wrapper">
+                        <input 
+                          type={showPwdInsc ? "text" : "password"} 
+                          placeholder="Minimum 8 caractères" 
+                          value={fInscription.motdepasse || ""} 
+                          onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})} 
+                        />
+                        <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc(!showPwdInsc)} aria-label="Afficher le mot de passe">
+                          {showPwdInsc ? "🙈" : "👁️"}
+                        </button>
+                      </div>
+                    </div>
+                    <div className="oc">
+                      <label>Confirmer le mot de passe *</label>
+                      <div className="pwd-wrapper">
+                        <input 
+                          type={showPwdInsc2 ? "text" : "password"} 
+                          placeholder="Répétez le mot de passe" 
+                          value={fInscription.motdepasse2 || ""} 
+                          onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})} 
+                        />
+                        <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc2(!showPwdInsc2)} aria-label="Afficher le mot de passe">
+                          {showPwdInsc2 ? "🙈" : "👁️"}
+                        </button>
+                      </div>
+                    </div>
                     
                     {/* NOUVEAU : Champ Code de Parrainage */}
                     <div className="oc">
@@ -608,7 +649,21 @@ export default function Home() {
               <p className="ov-sub">Pas de compte ? <button onClick={() => ouvrir("inscription")}>Créer un compte</button></p>
               <form className="of" onSubmit={connecter}>
                 <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fConnexion.email} onChange={e => setFConnexion({...fConnexion, email: e.target.value})} /></div>
-                <div className="oc"><label>Mot de passe</label><input type="password" placeholder="••••••••" value={fConnexion.motdepasse} onChange={e => setFConnexion({...fConnexion, motdepasse: e.target.value})} /></div>
+                <div className="oc">
+                  <label>Mot de passe</label>
+                  <div className="pwd-wrapper">
+                    <input 
+                      type={showPwdConn ? "text" : "password"} 
+                      placeholder="••••••••" 
+                      value={fConnexion.motdepasse} 
+                      onChange={e => setFConnexion({...fConnexion, motdepasse: e.target.value})} 
+                    />
+                    <button type="button" className="pwd-toggle" onClick={() => setShowPwdConn(!showPwdConn)} aria-label="Afficher le mot de passe">
+                      {showPwdConn ? "🙈" : "👁️"}
+                    </button>
+                  </div>
+                </div>
+                
                 {erreur && <div className="o-err">{erreur}</div>}
                 <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Se connecter →"}</button>
                 <p className="omention"><a onClick={() => ouvrir("mdp")}>Mot de passe oublié ?</a></p>
