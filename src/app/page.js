@@ -3,17 +3,6 @@
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
 
-// ============================================================
-// DONNEES DE DEMO (pour utilisateurs non connectés)
-// ============================================================
-const DEMO_TRANSACTIONS = [
-  { id: 1, date: "15 Juin 2026", type: "deposit", montant: 250000, libelle: "Dépôt — MTN MoMo" },
-  { id: 2, date: "15 Juin 2026", type: "share_purchase", montant: 200000, libelle: "Achat 1000 barils" },
-  { id: 3, date: "01 Juil 2026", type: "dividend_payout", montant: 3020, libelle: "Dividende — Juin 2026" },
-  { id: 4, date: "10 Juil 2026", type: "deposit", montant: 100000, libelle: "Dépôt — Orange Money" },
-  { id: 5, date: "10 Juil 2026", type: "share_purchase", montant: 100000, libelle: "Achat 500 barils" },
-];
-
 const TYPES = {
   deposit: { label: "Dépôt", couleur: "#22c55e", signe: "+" },
   withdrawal: { label: "Retrait", couleur: "#ef4444", signe: "−" },
@@ -51,14 +40,14 @@ export default function Home() {
   const [fAmbassadeur, setFAmbassadeur] = useState({ 
     nom: "", anniversaire: "", sexe: "", pays: "", ville: "", 
     photo: null, piece: null,
-    photoUrl: "", pieceUrl: "" // Ajouté pour stocker les URLs après upload
+    photoUrl: "", pieceUrl: "" 
   });
-  const [uploadEnCours, setUploadEnCours] = useState(false); // Nouvel état
-    // États pour afficher/masquer les mots de passe
+  const [uploadEnCours, setUploadEnCours] = useState(false);
+  
+  // États pour afficher/masquer les mots de passe
   const [showPwdInsc, setShowPwdInsc] = useState(false);
   const [showPwdInsc2, setShowPwdInsc2] = useState(false);
   const [showPwdConn, setShowPwdConn] = useState(false);
-
 
   // NOUVEAU : État pour le code de parrainage
   const [codeParrainage, setCodeParrainage] = useState("");
@@ -152,29 +141,21 @@ export default function Home() {
   };
 
   const chargerPlans = async () => {
-    // 1. Récupérer et nettoyer l'URL (enlève les espaces ou slashs en trop)
     const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-    const cleanBase = rawUrl.trim().replace(/\/$/, ""); // Enlève les espaces et le / final s'il y en a un
+    const cleanBase = rawUrl.trim().replace(/\/$/, "");
     
-    console.log("🔍 DEBUG - URL de base :", cleanBase);
-    console.log("🔍 DEBUG - Clé API présente ?", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ? "✅ OUI" : "❌ NON");
-
     const headers = {
       'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
       'Content-Type': 'application/json',
     };
     
-    // 2. Construire l'URL proprement
     const fullUrl = `${cleanBase}/rest/v1/tarif_plans?select=*&actif=eq.true&order=ordre_affichage.asc`;
-    console.log("🔍 DEBUG - URL complète appelée :", fullUrl);
 
     try {
       const res = await fetch(fullUrl, { headers });
-      
       if (!res.ok) {
         console.error("❌ Erreur HTTP :", res.status, res.statusText);
       }
-      
       const data = await res.json();
       setPlans(Array.isArray(data) ? data : []);
     } catch (err) {
@@ -209,7 +190,6 @@ export default function Home() {
 
     setChargement(true);
     
-    // 1. Vérifier le code de parrainage s'il est fourni
     let parrainId = null;
     if (codeParrainage && codeParrainage.trim().length >= 6) {
       const cleanCode = codeParrainage.trim().toUpperCase();
@@ -241,7 +221,6 @@ export default function Home() {
       return; 
     }
 
-    // 2. Mettre à jour le profil avec le parrain (le trigger a normalement déjà créé la ligne)
     if (data?.user && parrainId) {
       await supabase
         .from('profiles')
@@ -289,8 +268,7 @@ export default function Home() {
     setTimeout(() => setSucces(""), 2000);
   };
 
-
-    // ── Upload fichier ambassadeur
+  // ── Upload fichier ambassadeur
   const uploaderFichierAmbassadeur = async (fichier, type) => {
     if (!fichier) return null;
     const nomFichier = `${Date.now()}-${user.id}-${type}-${fichier.name}`;
@@ -447,8 +425,6 @@ export default function Home() {
     setChargement(false);
   };
 
-
-
   return (
     <>
       <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -530,9 +506,8 @@ export default function Home() {
         .oc input, .oc select, .oc textarea { background: var(--bg); border: 1.5px solid var(--gris-clair); color: var(--noir); padding: .8rem 1rem; border-radius: 8px; font-size: .9375rem; outline: none; transition: border-color .15s; width: 100%; appearance: none; }
         .oc input::placeholder, .oc textarea::placeholder { color: #B0B0B8; }
         .oc input:focus, .oc select:focus, .oc textarea:focus { border-color: var(--or); }
-                /* --- Toggle Mot de passe --- */
         .pwd-wrapper { position: relative; width: 100%; }
-        .pwd-wrapper input { padding-right: 2.5rem; } /* Espace pour l'icône */
+        .pwd-wrapper input { padding-right: 2.5rem; }
         .pwd-toggle {
           position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
           background: none; border: none; cursor: pointer; color: var(--gris);
@@ -649,7 +624,6 @@ export default function Home() {
                       </div>
                     </div>
                     
-                    {/* NOUVEAU : Champ Code de Parrainage */}
                     <div className="oc">
                       <label>Code de parrainage (Optionnel)</label>
                       <input 
@@ -772,19 +746,25 @@ export default function Home() {
                   <thead><tr><th>Date</th><th>Description</th><th>Type</th><th style={{textAlign:"right"}}>Montant</th></tr></thead>
                   <tbody>
                     {!user ? (
-                      DEMO_TRANSACTIONS.map(t => {
-                        const type = TYPES[t.type] || TYPES.deposit;
-                        return (
-                          <tr key={t.id}>
-                            <td style={{color:"var(--gris)",fontSize:".8rem"}}>{t.date}</td>
-                            <td>{t.libelle}</td>
-                            <td><span className="badge" style={{background:type.couleur+"18",color:type.couleur}}>{type.label}</span></td>
-                            <td className="td-amt" style={{color:type.signe==="+"?"var(--vert)":"var(--noir)"}}>{type.signe}{fmt(t.montant)} FCFA</td>
-                          </tr>
-                        );
-                      })
+                      <tr>
+                        <td colSpan="4" style={{textAlign:"center", color:"var(--gris)", padding:"2rem"}}>
+                          Veuillez vous connecter pour consulter votre historique des transactions.
+                          <br />
+                          <button 
+                            className="obtn" 
+                            style={{marginTop:"1rem", width:"auto", display:"inline-flex", padding:"0.5rem 1.5rem", fontSize:"0.85rem"}} 
+                            onClick={() => { fermer(); setTimeout(() => ouvrir("connexion"), 150); }}
+                          >
+                            Se connecter
+                          </button>
+                        </td>
+                      </tr>
                     ) : transactions.length === 0 ? (
-                      <tr><td colSpan="4" style={{textAlign:"center",color:"var(--gris)",padding:"2rem"}}>Aucune transaction pour le moment.</td></tr>
+                      <tr>
+                        <td colSpan="4" style={{textAlign:"center", color:"var(--gris)", padding:"2rem"}}>
+                          Aucune transaction pour le moment.
+                        </td>
+                      </tr>
                     ) : (
                       transactions.map(t => {
                         const type = TYPES[t.type] || TYPES.deposit;
@@ -892,14 +872,14 @@ export default function Home() {
                       <span><span>Taux</span><strong>{pack.rate_of_return}%</strong></span>
                       <span><span>Tirages</span><strong>{pack.number_of_draws}</strong></span>
                     </div>
-                    <button className="pack-acheter"    onClick={() => {
-     if (!user) {
-       fermer(); // On ferme l'overlay des packs
-       setTimeout(() => ouvrir("inscription"), 150); // On ouvre l'inscription
-     } else {
-       acheterPack(pack); // On lance l'achat normalement
-     }
-   }}>Acheter →</button>
+                    <button className="pack-acheter" onClick={() => {
+                      if (!user) {
+                        fermer();
+                        setTimeout(() => ouvrir("inscription"), 150);
+                      } else {
+                        acheterPack(pack);
+                      }
+                    }}>Acheter →</button>
                   </div>
                 ))}
               </div>
@@ -925,16 +905,14 @@ export default function Home() {
                   setErreur("");
                   setUploadEnCours(true);
 
-                  // 1. Upload des fichiers
                   const photoUrl = await uploaderFichierAmbassadeur(fAmbassadeur.photo, "photo");
                   const pieceUrl = await uploaderFichierAmbassadeur(fAmbassadeur.piece, "piece");
 
                   if (!photoUrl || !pieceUrl) {
                     setUploadEnCours(false);
-                    return; // L'erreur est déjà définie dans la fonction d'upload
+                    return;
                   }
 
-                  // 2. Appel à l'Edge Function
                   try {
                     const { data: { session } } = await supabase.auth.getSession();
                     const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/register-ambassador`, {
@@ -962,7 +940,6 @@ export default function Home() {
                       return;
                     }
 
-                    // 3. Succès : Redirection vers le paiement
                     setSucces("Candidature enregistrée ! Redirection vers le paiement...");
                     setTimeout(() => {
                       window.open(data.payment_url, "_blank");
@@ -1016,7 +993,8 @@ export default function Home() {
                 </form>
               )}
             </div>
-          )}        </div>
+          )}
+        </div>
       )}
 
       {/* ════════════════════════════════════════
@@ -1081,7 +1059,7 @@ export default function Home() {
             <button className="action-btn retrait" onClick={() => user ? ouvrir("retrait") : ouvrir("connexion")}>
               <span>↓</span> Retrait
             </button>
-            <button className="action-btn acheter"    onClick={() => ouvrir("acheter")}>
+            <button className="action-btn acheter" onClick={() => ouvrir("acheter")}>
               <span>🛒</span> Acheter
             </button>
           </div>
