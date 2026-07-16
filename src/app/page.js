@@ -48,13 +48,18 @@ export default function Home() {
   const [fMdp, setFMdp] = useState({ email: "" });
   const [fDepot, setFDepot] = useState({ montant: "", moyen: "" });
   const [fRetrait, setFRetrait] = useState({ montant: "", moyen: "", numero: "" });
-  const [fAmbassadeur, setFAmbassadeur] = useState({ nom: "", anniversaire: "", sexe: "", pays: "", ville: "", photo: null, piece: null });
+  const [fAmbassadeur, setFAmbassadeur] = useState({ 
+    nom: "", anniversaire: "", sexe: "", pays: "", ville: "", 
+    photo: null, piece: null,
+    photoUrl: "", pieceUrl: "" // Ajouté pour stocker les URLs après upload
+  });
+  const [uploadEnCours, setUploadEnCours] = useState(false); // Nouvel état
     // États pour afficher/masquer les mots de passe
   const [showPwdInsc, setShowPwdInsc] = useState(false);
   const [showPwdInsc2, setShowPwdInsc2] = useState(false);
   const [showPwdConn, setShowPwdConn] = useState(false);
 
-  
+
   // NOUVEAU : État pour le code de parrainage
   const [codeParrainage, setCodeParrainage] = useState("");
 
@@ -147,17 +152,33 @@ export default function Home() {
   };
 
   const chargerPlans = async () => {
+    // 1. Récupérer et nettoyer l'URL (enlève les espaces ou slashs en trop)
+    const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+    const cleanBase = rawUrl.trim().replace(/\/$/, ""); // Enlève les espaces et le / final s'il y en a un
+    
+    console.log("🔍 DEBUG - URL de base :", cleanBase);
+    console.log("🔍 DEBUG - Clé API présente ?", process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY ? "✅ OUI" : "❌ NON");
+
     const headers = {
       'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
       'Content-Type': 'application/json',
     };
-    const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+    
+    // 2. Construire l'URL proprement
+    const fullUrl = `${cleanBase}/rest/v1/tarif_plans?select=*&actif=eq.true&order=ordre_affichage.asc`;
+    console.log("🔍 DEBUG - URL complète appelée :", fullUrl);
+
     try {
-      const res = await fetch(`${base}/tarif_plans?select=*&actif=eq.true&order=ordre_affichage.asc`, { headers });
+      const res = await fetch(fullUrl, { headers });
+      
+      if (!res.ok) {
+        console.error("❌ Erreur HTTP :", res.status, res.statusText);
+      }
+      
       const data = await res.json();
       setPlans(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("Erreur chargement plans:", err);
+      console.error("❌ Erreur chargement plans (détail) :", err);
     }
   };
 
@@ -266,6 +287,25 @@ export default function Home() {
     navigator.clipboard.writeText(lienParrainage);
     setSucces("Lien copié !");
     setTimeout(() => setSucces(""), 2000);
+  };
+
+
+    // ── Upload fichier ambassadeur
+  const uploaderFichierAmbassadeur = async (fichier, type) => {
+    if (!fichier) return null;
+    const nomFichier = `${Date.now()}-${user.id}-${type}-${fichier.name}`;
+    const { error } = await supabase.storage
+      .from('ambassador-docs')
+      .upload(nomFichier, fichier, { cacheControl: '3600', upsert: false });
+    
+    if (error) {
+      console.error("Erreur upload:", error);
+      setErreur("Échec de l'upload du fichier. Vérifiez la taille (max 5Mo).");
+      return null;
+    }
+    
+    const { data } = supabase.storage.from('ambassador-docs').getPublicUrl(nomFichier);
+    return data.publicUrl;
   };
 
   const acheterPack = async (pack) => {
@@ -406,6 +446,8 @@ export default function Home() {
     }
     setChargement(false);
   };
+
+
 
   return (
     <>
@@ -850,7 +892,14 @@ export default function Home() {
                       <span><span>Taux</span><strong>{pack.rate_of_return}%</strong></span>
                       <span><span>Tirages</span><strong>{pack.number_of_draws}</strong></span>
                     </div>
-                    <button className="pack-acheter" onClick={() => acheterPack(pack)}>Acheter →</button>
+                    <button className="pack-acheter"    onClick={() => {
+     if (!user) {
+       fermer(); // On ferme l'overlay des packs
+       setTimeout(() => ouvrir("inscription"), 150); // On ouvre l'inscription
+     } else {
+       acheterPack(pack); // On lance l'achat normalement
+     }
+   }}>Acheter →</button>
                   </div>
                 ))}
               </div>
@@ -864,38 +913,110 @@ export default function Home() {
               <span className="ov-logo">Blak<span>Rock</span></span>
               <h2 className="ov-h">Programme Ambassadeur</h2>
               <p className="ov-sub">Concours d&apos;égéries — 2 sélectionnés par pays · 5 pays</p>
-              <form className="of" onSubmit={e => { e.preventDefault(); setSucces("Inscription reçue ! Un email de confirmation vous sera envoyé."); }}>
-                <div className="of-row">
-                  <div className="oc"><label>Nom complet *</label><input placeholder="Jean Dupont" value={fAmbassadeur.nom} onChange={e => setFAmbassadeur({...fAmbassadeur, nom: e.target.value})} /></div>
-                  <div className="oc"><label>Date de naissance *</label><input type="date" value={fAmbassadeur.anniversaire} onChange={e => setFAmbassadeur({...fAmbassadeur, anniversaire: e.target.value})} /></div>
+              
+              {!user ? (
+                <div style={{textAlign:"center", padding:"2rem 0"}}>
+                  <p style={{marginBottom:"1rem", color:"var(--gris)"}}>Vous devez être connecté pour participer.</p>
+                  <button className="obtn" onClick={() => { fermer(); ouvrir("connexion"); }}>Se connecter</button>
                 </div>
-                <div className="of-row">
-                  <div className="oc"><label>Sexe *</label>
-                    <select value={fAmbassadeur.sexe} onChange={e => setFAmbassadeur({...fAmbassadeur, sexe: e.target.value})}>
-                      <option value="">Sélectionner</option>
-                      <option>Homme</option><option>Femme</option>
-                    </select>
+              ) : (
+                <form className="of" onSubmit={async (e) => {
+                  e.preventDefault();
+                  setErreur("");
+                  setUploadEnCours(true);
+
+                  // 1. Upload des fichiers
+                  const photoUrl = await uploaderFichierAmbassadeur(fAmbassadeur.photo, "photo");
+                  const pieceUrl = await uploaderFichierAmbassadeur(fAmbassadeur.piece, "piece");
+
+                  if (!photoUrl || !pieceUrl) {
+                    setUploadEnCours(false);
+                    return; // L'erreur est déjà définie dans la fonction d'upload
+                  }
+
+                  // 2. Appel à l'Edge Function
+                  try {
+                    const { data: { session } } = await supabase.auth.getSession();
+                    const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/register-ambassador`, {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        "Authorization": `Bearer ${session.access_token}`,
+                        "apikey": process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
+                      },
+                      body: JSON.stringify({
+                        full_name: fAmbassadeur.nom,
+                        birth_date: fAmbassadeur.anniversaire,
+                        gender: fAmbassadeur.sexe,
+                        country: fAmbassadeur.pays,
+                        city: fAmbassadeur.ville,
+                        photo_url: photoUrl,
+                        id_document_url: pieceUrl
+                      }),
+                    });
+
+                    const data = await response.json();
+                    if (!response.ok || data.error) {
+                      setErreur(data.error || "Erreur lors de l'inscription.");
+                      setUploadEnCours(false);
+                      return;
+                    }
+
+                    // 3. Succès : Redirection vers le paiement
+                    setSucces("Candidature enregistrée ! Redirection vers le paiement...");
+                    setTimeout(() => {
+                      window.open(data.payment_url, "_blank");
+                      fermer();
+                      setFAmbassadeur({ nom: "", anniversaire: "", sexe: "", pays: "", ville: "", photo: null, piece: null, photoUrl: "", pieceUrl: "" });
+                      setSucces("");
+                    }, 1500);
+
+                  } catch (err) {
+                    console.error("Erreur réseau:", err);
+                    setErreur("Erreur réseau. Réessayez.");
+                  }
+                  setUploadEnCours(false);
+                }}>
+                  <div className="of-row">
+                    <div className="oc"><label>Nom complet *</label><input required placeholder="Jean Dupont" value={fAmbassadeur.nom} onChange={e => setFAmbassadeur({...fAmbassadeur, nom: e.target.value})} /></div>
+                    <div className="oc"><label>Date de naissance *</label><input type="date" required value={fAmbassadeur.anniversaire} onChange={e => setFAmbassadeur({...fAmbassadeur, anniversaire: e.target.value})} /></div>
                   </div>
-                  <div className="oc"><label>Pays *</label>
-                    <select value={fAmbassadeur.pays} onChange={e => setFAmbassadeur({...fAmbassadeur, pays: e.target.value})}>
-                      <option value="">Sélectionner</option>
-                      <option>🇨🇲 Cameroun</option><option>🇸🇳 Sénégal</option>
-                      <option>🇨🇮 Côte d&apos;Ivoire</option><option>🇬🇭 Ghana</option><option>🇳🇬 Nigeria</option>
-                    </select>
+                  <div className="of-row">
+                    <div className="oc"><label>Sexe *</label>
+                      <select required value={fAmbassadeur.sexe} onChange={e => setFAmbassadeur({...fAmbassadeur, sexe: e.target.value})}>
+                        <option value="">Sélectionner</option>
+                        <option>Homme</option><option>Femme</option>
+                      </select>
+                    </div>
+                    <div className="oc"><label>Pays *</label>
+                      <select required value={fAmbassadeur.pays} onChange={e => setFAmbassadeur({...fAmbassadeur, pays: e.target.value})}>
+                        <option value="">Sélectionner</option>
+                        <option>Cameroun</option><option>Sénégal</option>
+                        <option>Côte d'Ivoire</option><option>Ghana</option><option>Nigeria</option>
+                      </select>
+                    </div>
                   </div>
-                </div>
-                <div className="oc"><label>Ville *</label><input placeholder="Douala, Dakar..." value={fAmbassadeur.ville} onChange={e => setFAmbassadeur({...fAmbassadeur, ville: e.target.value})} /></div>
-                <div className="upload-zone"><div className="upload-ico">📷</div><p className="upload-lbl">Photo de profil<br/><span style={{fontSize:".72rem",opacity:.7}}>JPG ou PNG · Max 5 Mo</span></p></div>
-                <div className="upload-zone"><div className="upload-ico">📄</div><p className="upload-lbl">Pièce d&apos;identité<br/><span style={{fontSize:".72rem",opacity:.7}}>CNI, Passeport · Max 5 Mo</span></p></div>
-                {succes && <div className="o-ok-msg">{succes}</div>}
-                {erreur && <div className="o-err">{erreur}</div>}
-                <button type="submit" className="obtn" style={{background:"var(--noir)"}}>
-                  Payer les frais d&apos;inscription (5 150 FCFA) →
-                </button>
-              </form>
+                  <div className="oc"><label>Ville *</label><input required placeholder="Douala, Dakar..." value={fAmbassadeur.ville} onChange={e => setFAmbassadeur({...fAmbassadeur, ville: e.target.value})} /></div>
+                  
+                  <div className="oc">
+                    <label>Photo de profil *</label>
+                    <input type="file" accept="image/*" required onChange={e => setFAmbassadeur({...fAmbassadeur, photo: e.target.files[0]})} style={{padding: ".5rem"}} />
+                  </div>
+                  <div className="oc">
+                    <label>Pièce d'identité *</label>
+                    <input type="file" accept="image/*,application/pdf" required onChange={e => setFAmbassadeur({...fAmbassadeur, piece: e.target.files[0]})} style={{padding: ".5rem"}} />
+                  </div>
+
+                  {erreur && <div className="o-err">{erreur}</div>}
+                  {succes && <div className="o-ok-msg">{succes}</div>}
+                  
+                  <button type="submit" className="obtn" style={{background:"var(--noir)"}} disabled={uploadEnCours || !fAmbassadeur.photo || !fAmbassadeur.piece}>
+                    {uploadEnCours ? <span className="spin" /> : "Payer les frais d'inscription (5 150 FCFA) →"}
+                  </button>
+                </form>
+              )}
             </div>
-          )}
-        </div>
+          )}        </div>
       )}
 
       {/* ════════════════════════════════════════
@@ -960,7 +1081,7 @@ export default function Home() {
             <button className="action-btn retrait" onClick={() => user ? ouvrir("retrait") : ouvrir("connexion")}>
               <span>↓</span> Retrait
             </button>
-            <button className="action-btn acheter" onClick={() => user ? ouvrir("acheter") : ouvrir("connexion")}>
+            <button className="action-btn acheter"    onClick={() => ouvrir("acheter")}>
               <span>🛒</span> Acheter
             </button>
           </div>
