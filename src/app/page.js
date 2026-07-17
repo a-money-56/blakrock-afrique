@@ -179,7 +179,7 @@ export default function Home() {
 
   const fermer = () => { setOverlay(null); setErreur(""); setSucces(""); };
 
-  // ── Inscription (MODIFIÉE POUR LE PARRAINAGE)
+  // ── Inscription (CORRIGÉE : Ajout de full_name pour éviter l'erreur 500 Supabase)
   const inscrire = async (e) => {
     e.preventDefault();
     setErreur("");
@@ -211,7 +211,10 @@ export default function Home() {
       email: fInscription.email,
       password: fInscription.motdepasse,
       options: {
-        data: { phone_number: fInscription.telephone }
+        data: { 
+          full_name: "Membre BlakRock", // CORRIGÉ : Évite l'erreur 500 (contrainte NOT NULL)
+          phone_number: fInscription.telephone 
+        }
       }
     });
     
@@ -593,8 +596,9 @@ export default function Home() {
                   <h2 className="ov-h">Créer un compte</h2>
                   <p className="ov-sub">Déjà inscrit ? <button onClick={() => { setEtapeInscription(1); ouvrir("connexion"); }}>Se connecter</button></p>
                   <form className="of" onSubmit={inscrire}>
-                    <div className="oc"><label>Email *</label><input type="email" placeholder="vous@exemple.com" value={fInscription.email} onChange={e => setFInscription({...fInscription, email: e.target.value})} /></div>
-                    <div className="oc"><label>Téléphone</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} /></div>
+                    <div className="oc"><label>Email *</label><input type="email" placeholder="vous@exemple.com" value={fInscription.email} onChange={e => setFInscription({...fInscription, email: e.target.value})} autoComplete="email" /></div>
+                    <div className="oc"><label>Téléphone</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} autoComplete="tel" /></div>
+                    
                     <div className="oc">
                       <label>Mot de passe *</label>
                       <div className="pwd-wrapper">
@@ -602,7 +606,8 @@ export default function Home() {
                           type={showPwdInsc ? "text" : "password"} 
                           placeholder="Minimum 8 caractères" 
                           value={fInscription.motdepasse || ""} 
-                          onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})} 
+                          onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})}
+                          autoComplete="new-password"
                         />
                         <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc(!showPwdInsc)} aria-label="Afficher le mot de passe">
                           {showPwdInsc ? "🙈" : "👁️"}
@@ -616,7 +621,8 @@ export default function Home() {
                           type={showPwdInsc2 ? "text" : "password"} 
                           placeholder="Répétez le mot de passe" 
                           value={fInscription.motdepasse2 || ""} 
-                          onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})} 
+                          onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})}
+                          autoComplete="new-password"
                         />
                         <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc2(!showPwdInsc2)} aria-label="Afficher le mot de passe">
                           {showPwdInsc2 ? "🙈" : "👁️"}
@@ -664,7 +670,7 @@ export default function Home() {
               <h2 className="ov-h">Se connecter</h2>
               <p className="ov-sub">Pas de compte ? <button onClick={() => ouvrir("inscription")}>Créer un compte</button></p>
               <form className="of" onSubmit={connecter}>
-                <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fConnexion.email} onChange={e => setFConnexion({...fConnexion, email: e.target.value})} /></div>
+                <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fConnexion.email} onChange={e => setFConnexion({...fConnexion, email: e.target.value})} autoComplete="email" /></div>
                 <div className="oc">
                   <label>Mot de passe</label>
                   <div className="pwd-wrapper">
@@ -672,7 +678,8 @@ export default function Home() {
                       type={showPwdConn ? "text" : "password"} 
                       placeholder="••••••••" 
                       value={fConnexion.motdepasse} 
-                      onChange={e => setFConnexion({...fConnexion, motdepasse: e.target.value})} 
+                      onChange={e => setFConnexion({...fConnexion, motdepasse: e.target.value})}
+                      autoComplete="current-password"
                     />
                     <button type="button" className="pwd-toggle" onClick={() => setShowPwdConn(!showPwdConn)} aria-label="Afficher le mot de passe">
                       {showPwdConn ? "🙈" : "👁️"}
@@ -695,7 +702,7 @@ export default function Home() {
               <h2 className="ov-h">Changer le mot de passe</h2>
               <p className="ov-sub">Entrez votre email pour recevoir un lien de réinitialisation.</p>
               <form className="of" onSubmit={resetMdp}>
-                <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fMdp.email} onChange={e => setFMdp({email: e.target.value})} /></div>
+                <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fMdp.email} onChange={e => setFMdp({email: e.target.value})} autoComplete="email" /></div>
                 {erreur && <div className="o-err">{erreur}</div>}
                 {succes && <div className="o-ok-msg">{succes}</div>}
                 <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Envoyer le lien →"}</button>
