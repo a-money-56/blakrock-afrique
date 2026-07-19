@@ -1,5 +1,25 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+// ── Fonction utilitaire pour envoyer une notification sans bloquer le processus
+async function notifyUser(userId: string, title: string, body: string) {
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+    await fetch(`${supabaseUrl}/functions/v1/send-notification`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${serviceRoleKey}`,
+      },
+      body: JSON.stringify({ userId, title, body }),
+    });
+  } catch (error) {
+    console.error("⚠️ Échec de l'envoi de la notification :", error);
+    // On continue l'exécution même si la notification échoue
+  }
+}
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -65,7 +85,7 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: "Ce dépôt est déjà confirmé" }), { status: 400, headers: corsHeaders });
     }
 
-    // 3. Mettre à jour le statut du dépôt (La vue user_balances mettra à jour le solde automatiquement)
+    // 3. Mettre à jour le statut du dépôt
     const { error: updateError } = await supabaseAdmin
       .from("transactions")
       .update({ 
@@ -78,7 +98,14 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: "Erreur mise à jour: " + updateError.message }), { status: 500, headers: corsHeaders });
     }
 
-    // 4. GESTION DU BONUS DE PARRAINAGE (Pour les dépôts manuels confirmés par l'admin)
+    // 🎉 3.5. ENVOYER LA NOTIFICATION AUTOMATIQUE (NOUVELLE LIGNE AJOUTÉE)
+    await notifyUser(
+      tx.user_id,
+      "✅ Dépôt confirmé !",
+      `Votre dépôt de ${tx.amount} ${tx.currency} a été validé avec succès et ajouté à votre solde.`
+    );
+
+    // 4. GESTION DU BONUS DE PARRAINAGE
     const { data: profilUser } = await supabaseAdmin
       .from("profiles")
       .select("referred_by")
@@ -95,7 +122,6 @@ Deno.serve(async (req: Request) => {
       const tauxBonus = Number(settings?.value || 10);
       const montantBonus = (tx.amount * tauxBonus) / 100;
 
-      // Créditer le bonus au parrain
       await supabaseAdmin.from("transactions").insert({
         user_id: profilUser.referred_by,
         type: "referral_bonus",
@@ -105,6 +131,13 @@ Deno.serve(async (req: Request) => {
         payment_provider: "internal_referral",
         completed_at: new Date().toISOString(),
       });
+      
+      // Optionnel :Notifier aussi le parrain !
+      await notifyUser(
+        profilUser.referred_by,
+        "🎉 Bonus de parrainage !",
+        `Votre filleul a effectué un dépôt. Vous avez gagné ${montantBonus} FCFA de bonus !`
+      );
     }
 
     // 5. Log dans admin_logs pour traçabilité

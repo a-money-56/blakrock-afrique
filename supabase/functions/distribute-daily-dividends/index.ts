@@ -18,14 +18,15 @@ Deno.serve(async (req: Request) => {
       return new Response(JSON.stringify({ error: "Unauthorized" }), { status: 401, headers: corsHeaders });
     }
 
-    const supabaseAdmin = createClient(
-      Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
-    );
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
+
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
 
     const today = new Date().toISOString().split('T')[0];
     console.log(`🚀 [START] Début distribution dividendes pour le ${today}`);
 
+    // 🆕 MODIFICATION 1 : On ajoute la jointure avec 'profiles' pour récupérer le fcm_token
     const { data: activeInvestments, error: invError } = await supabaseAdmin
       .from("investments")
       .select(`
@@ -34,7 +35,8 @@ Deno.serve(async (req: Request) => {
         fund_share_id,
         units_held,
         date_fin,
-        tarif_plans:fund_share_id (id, nom, daily_income)
+        tarif_plans:fund_share_id (id, nom, daily_income),
+        profiles:user_id (fcm_token)
       `)
       .gt("date_fin", new Date().toISOString());
 
@@ -116,6 +118,32 @@ Deno.serve(async (req: Request) => {
       totalDistributed += montantDividende;
       successCount++;
       console.log(`✅ [SUCCESS] ${montantDividende} FCFA distribués à ${inv.user_id} (Pack: ${pack.nom})`);
+
+      // 🆕 MODIFICATION 2 : Envoi de la notification Push
+      try {
+        const fcmToken = inv.profiles?.fcm_token;
+        
+        if (fcmToken) {
+          await fetch(`${supabaseUrl}/functions/v1/send-notification`, {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              "Authorization": `Bearer ${serviceRoleKey}`,
+            },
+            body: JSON.stringify({
+              userId: inv.user_id,
+              title: "💰 Dividende reçu !",
+              body: `Vous avez gagné ${montantDividende} FCFA sur votre investissement ${pack.nom}.`
+            }),
+          });
+          console.log(`🔔 [NOTIF] Notification envoyée avec succès à ${inv.user_id}`);
+        } else {
+          console.log(`ℹ️ [INFO] Pas de token FCM pour l'utilisateur ${inv.user_id}, notification ignorée.`);
+        }
+      } catch (notifError) {
+        // On log l'erreur mais on ne bloque pas la boucle si une notification échoue
+        console.error(`⚠️ [WARN] Échec de l'envoi de la notification pour ${inv.user_id}:`, notifError);
+      }
     }
 
     console.log(`🎉 [END] Total: ${totalDistributed} FCFA, ${successCount} succès, ${skippedCount} ignorés`);

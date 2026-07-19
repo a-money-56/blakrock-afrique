@@ -1,5 +1,36 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+// ── Fonction utilitaire pour envoyer une notification (avec logs de traçage)
+async function notifyUser(userId: string, title: string, body: string) {
+  try {
+    console.log("📡 [TRACE] 1. Début de notifyUser pour l'utilisateur:", userId);
+    
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    // ⚠️ IMPORTANT : Utilise bien "SERVICE_ROLE_KEY" (sans le préfixe SUPABASE_)
+    const serviceRoleKey = Deno.env.get("SERVICE_ROLE_KEY")!; 
+
+    console.log("📡 [TRACE] 2. Clés récupérées, tentative d'appel fetch...");
+    
+    const response = await fetch(`${supabaseUrl}/functions/v1/send-notification`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${serviceRoleKey}`,
+      },
+      body: JSON.stringify({ userId, title, body }),
+    });
+
+    if (!response.ok) {
+      const errorText = await response.text();
+      console.error("❌ [TRACE] 3. Erreur HTTP de send-notification:", response.status, errorText);
+    } else {
+      console.log("✅ [TRACE] 3. Appel à send-notification RÉUSSI !");
+    }
+  } catch (error) {
+    console.error("⚠️ [TRACE] 3. Échec total (catch) de l'envoi de la notification :", error);
+  }
+}
+
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
@@ -10,10 +41,7 @@ Deno.serve(async (req: Request) => {
 
   try {
     const { fund_share_id } = await req.json();
-    
     console.log("=== BUY-PACK START ===");
-    console.log("fund_share_id reçu:", fund_share_id);
-    console.log("Type de fund_share_id:", typeof fund_share_id);
     
     if (!fund_share_id) {
       return new Response(JSON.stringify({ error: "Pack manquant" }), { status: 400, headers: corsHeaders });
@@ -35,43 +63,26 @@ Deno.serve(async (req: Request) => {
       console.error("Erreur auth:", userError);
       return new Response(JSON.stringify({ error: "Session invalide" }), { status: 401, headers: corsHeaders });
     }
-
     console.log("Utilisateur authentifié:", user.id);
 
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL")!,
-      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
+      Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")! // Ici, Supabase fournit automatiquement cette variable
     );
 
-    // 1. Récupérer les infos du pack depuis tarif_plans
-    console.log("Recherche du pack avec ID:", fund_share_id);
-    
+    // 1. Récupérer les infos du pack
     const { data: pack, error: packError } = await supabaseAdmin
       .from("tarif_plans")
       .select("*")
       .eq("id", fund_share_id)
-      .maybeSingle(); // Changé de .single() à .maybeSingle() pour éviter les erreurs
+      .maybeSingle();
 
-    console.log("Résultat recherche pack:", { pack, packError });
-
-    if (packError) {
-      console.error("Erreur lors de la recherche du pack:", packError);
-      return new Response(JSON.stringify({ error: "Erreur base de données: " + packError.message }), { status: 500, headers: corsHeaders });
-    }
-
-    if (!pack) {
-      console.error("Pack introuvable pour ID:", fund_share_id);
-      
-      // Debug: lister tous les packs disponibles
-      const { data: allPacks } = await supabaseAdmin.from("tarif_plans").select("id, nom");
-      console.log("Packs disponibles dans la base:", allPacks);
-      
+    if (packError || !pack) {
       return new Response(JSON.stringify({ error: "Pack introuvable" }), { status: 404, headers: corsHeaders });
     }
-
     console.log("✅ Pack trouvé:", pack.nom, "Prix:", pack.price);
 
-    // 2. Vérifier le solde de l'utilisateur
+    // 2. Vérifier le solde
     const { data: balanceData } = await supabaseAdmin
       .from("user_balances")
       .select("balance")
@@ -79,14 +90,10 @@ Deno.serve(async (req: Request) => {
       .maybeSingle();
 
     const currentBalance = balanceData?.balance || 0;
-    console.log("Solde actuel:", currentBalance, "Prix du pack:", pack.price);
-
     if (currentBalance < pack.price) {
-      return new Response(
-        JSON.stringify({ error: `Solde insuffisant. Prix du pack : ${pack.price} FCFA, Votre solde : ${currentBalance} FCFA` }), 
-        { status: 400, headers: corsHeaders }
-      );
+      return new Response(JSON.stringify({ error: `Solde insuffisant.` }), { status: 400, headers: corsHeaders });
     }
+    console.log("Solde actuel:", currentBalance, "Prix du pack:", pack.price);
 
     // 3. Enregistrer la transaction
     console.log("Insertion transaction...");
@@ -105,17 +112,14 @@ Deno.serve(async (req: Request) => {
 
     if (txError) {
       console.error("Erreur transaction:", txError);
-      return new Response(JSON.stringify({ error: "Erreur transaction: " + txError.message }), { status: 500, headers: corsHeaders });
+      return new Response(JSON.stringify({ error: "Erreur transaction" }), { status: 500, headers: corsHeaders });
     }
-
     console.log("✅ Transaction insérée");
 
     // 4. Créer ou mettre à jour l'investissement
     const unitsAchetees = pack.barils || (pack.price / 200);
     const cycleJours = pack.cycle_jours || 30;
     const dateExpiration = new Date(Date.now() + cycleJours * 24 * 60 * 60 * 1000).toISOString();
-
-    console.log("Barils:", unitsAchetees, "Cycle:", cycleJours, "Expiration:", dateExpiration);
 
     const { data: existingInv } = await supabaseAdmin
       .from("investments")
@@ -133,7 +137,6 @@ Deno.serve(async (req: Request) => {
           statut: 'actif'
         })
         .eq("id", existingInv.id);
-      console.log("✅ Investment mis à jour");
     } else {
       await supabaseAdmin.from("investments").insert({
         user_id: user.id,
@@ -144,17 +147,23 @@ Deno.serve(async (req: Request) => {
         date_fin: dateExpiration,
         statut: 'actif'
       });
-      console.log("✅ Nouvel investment créé");
     }
-
+    console.log("✅ Investment mis à jour");
     console.log("=== BUY-PACK SUCCESS ===");
+
+    // 🎉 5. APPEL DE LA NOTIFICATION (Juste AVANT le return)
+    await notifyUser(
+      user.id, 
+      "🎉 Achat confirmé !", 
+      `Vous avez acheté avec succès le pack "${pack.nom}" pour ${pack.price} FCFA.`
+    );
 
     return new Response(
       JSON.stringify({ message: "Pack acheté avec succès !" }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
 
-  } catch (error) {
+  } catch (error: any) {
     console.error("❌ Erreur buy-pack:", error);
     return new Response(JSON.stringify({ error: "Erreur serveur: " + error.message }), { status: 500, headers: corsHeaders });
   }

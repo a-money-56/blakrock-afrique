@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
+   import { messaging, getToken, onMessage } from "@/lib/firebase";
 
 const TYPES = {
   deposit: { label: "Dépôt", couleur: "#22c55e", signe: "+" },
@@ -32,8 +33,10 @@ export default function Home() {
   const [popupLogo, setPopupLogo] = useState(false);
 
   // Formulaires
-  const [fInscription, setFInscription] = useState({ email: "", telephone: "", motdepasse: "", motdepasse2: "" });
-  const [fConnexion, setFConnexion] = useState({ email: "", motdepasse: "" });
+  const [fInscription, setFInscription] = useState({ nom: "", email: "", telephone: "", motdepasse: "", motdepasse2: "" });
+  const [modeInscription, setModeInscription] = useState('email'); // 'email' ou 'phone'
+const [showParrainage, setShowParrainage] = useState(false);
+  const [fConnexion, setFConnexion] = useState({ identifiant: "", motdepasse: "" });
   const [fMdp, setFMdp] = useState({ email: "" });
   const [fDepot, setFDepot] = useState({ montant: "", moyen: "" });
   const [fRetrait, setFRetrait] = useState({ montant: "", moyen: "", numero: "" });
@@ -56,7 +59,37 @@ export default function Home() {
   const [succes, setSucces] = useState("");
   const [chargement, setChargement] = useState(false);
   const [etapeInscription, setEtapeInscription] = useState(1);
+  
+  // États pour les notifications
+  const [showNotifBanner, setShowNotifBanner] = useState(false);
+  const [fcmToken, setFcmToken] = useState(null);
+  
   const logoRef = useRef(null);
+
+
+    // ── Écouter les notifications en premier plan (quand l'onglet est actif)
+  useEffect(() => {
+    if (user && messaging) {
+      const unsubscribe = onMessage(messaging, (payload) => {
+        console.log("🔔 Message reçu en premier plan :", payload);
+        
+        // Si l'utilisateur a autorisé les notifications natives, on les affiche
+        if (Notification.permission === "granted") {
+          new Notification(payload.notification.title, {
+            body: payload.notification.body,
+            icon: "/favicon.ico" // ou l'URL de ton logo si tu en as un dans /public
+          });
+        } else {
+          // Sinon, on utilise ton système de message de succès existant
+          setSucces(`${payload.notification.title} : ${payload.notification.body}`);
+          setTimeout(() => setSucces(""), 4000);
+        }
+      });
+
+      // Nettoyage à la déconnexion
+      return () => unsubscribe();
+    }
+  }, [user]);
 
   // ── Détecter le code de parrainage dans l'URL (?ref=XXXX)
   useEffect(() => {
@@ -163,6 +196,20 @@ export default function Home() {
     }
   };
 
+    // ── Vérifier les permissions de notification à la connexion
+  useEffect(() => {
+    if (user && !fcmToken && typeof window !== "undefined") {
+      // Si l'utilisateur est connecté, qu'on n'a pas encore de token, 
+      // et que la permission n'est pas déjà refusée, on affiche le bandeau après 2 secondes
+      if (Notification.permission !== "denied") {
+        const timer = setTimeout(() => {
+          setShowNotifBanner(true);
+        }, 2000);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [user, fcmToken]);
+  
   // ── Escape ferme overlay
   useEffect(() => {
     const fn = (e) => { if (e.key === "Escape") fermer(); };
@@ -180,16 +227,33 @@ export default function Home() {
   const fermer = () => { setOverlay(null); setErreur(""); setSucces(""); };
 
   // ── Inscription (CORRIGÉE : Ajout de full_name pour éviter l'erreur 500 Supabase)
+  // ── Inscription (LOGIQUE EMAIL OU TÉLÉPHONE)
   const inscrire = async (e) => {
     e.preventDefault();
     setErreur("");
-    if (!fInscription.email) { setErreur("Email obligatoire."); return; }
+    
+    // Validations de base
     if (!fInscription.motdepasse) { setErreur("Mot de passe obligatoire."); return; }
     if (fInscription.motdepasse.length < 8) { setErreur("Mot de passe : minimum 8 caractères."); return; }
     if (fInscription.motdepasse !== fInscription.motdepasse2) { setErreur("Les mots de passe ne correspondent pas."); return; }
+    if (!fInscription.nom) { setErreur("Nom complet obligatoire."); return; }
+
+    // Logique Email vs Téléphone
+    let finalEmail = fInscription.email;
+    if (modeInscription === 'phone') {
+       if (!fInscription.telephone) { setErreur("Numéro de téléphone obligatoire."); return; }
+       if (!finalEmail) {
+          // Création de l'email fictif si non fourni (ex: 699999999@blakrock.phone)
+          const cleanPhone = fInscription.telephone.replace(/[^0-9]/g, '');
+          finalEmail = `${cleanPhone}@blakrock.phone`;
+       }
+    } else {
+       if (!finalEmail) { setErreur("Email obligatoire."); return; }
+    }
 
     setChargement(true);
     
+    // 1. Vérifier le code de parrainage
     let parrainId = null;
     if (codeParrainage && codeParrainage.trim().length >= 6) {
       const cleanCode = codeParrainage.trim().toUpperCase();
@@ -207,12 +271,13 @@ export default function Home() {
       parrainId = parrainData.id;
     }
 
+    // 2. Appel à Supabase Auth
     const { data, error } = await supabase.auth.signUp({
-      email: fInscription.email,
+      email: finalEmail,
       password: fInscription.motdepasse,
       options: {
         data: { 
-          full_name: "Membre BlakRock", // CORRIGÉ : Évite l'erreur 500 (contrainte NOT NULL)
+          full_name: fInscription.nom, // Envoie le vrai nom au trigger
           phone_number: fInscription.telephone 
         }
       }
@@ -224,6 +289,7 @@ export default function Home() {
       return; 
     }
 
+    // 3. Lier le parrain si nécessaire
     if (data?.user && parrainId) {
       await supabase
         .from('profiles')
@@ -235,16 +301,48 @@ export default function Home() {
     setEtapeInscription(2);
   };
 
-  // ── Connexion
+  
+  // ── Connexion (EMAIL OU TÉLÉPHONE)
   const connecter = async (e) => {
-    e.preventDefault(); setErreur("");
-    if (!fConnexion.email || !fConnexion.motdepasse) { setErreur("Remplissez tous les champs."); return; }
+    e.preventDefault();
+    setErreur("");
+    
+    if (!fConnexion.identifiant || !fConnexion.motdepasse) { 
+      setErreur("Remplissez tous les champs."); 
+      return; 
+    }
+    
     setChargement(true);
-    const { error } = await supabase.auth.signInWithPassword({ email: fConnexion.email, password: fConnexion.motdepasse });
+
+    // Détection intelligente : Est-ce un email ou un téléphone ?
+    let emailDeConnexion = fConnexion.identifiant;
+    
+    if (!emailDeConnexion.includes('@')) {
+      // C'est un numéro : on enlève TOUT ce qui n'est pas un chiffre
+      const cleanPhone = emailDeConnexion.replace(/[^0-9]/g, '');
+      emailDeConnexion = `${cleanPhone}@blakrock.phone`;
+    }
+
+    // 🔍 ESPION : On affiche l'email exact dans la console
+    console.log("🔍 Email généré pour la connexion :", emailDeConnexion);
+
+    // Appel à Supabase
+    const { error } = await supabase.auth.signInWithPassword({ 
+      email: emailDeConnexion, 
+      password: fConnexion.motdepasse 
+    });
+    
     setChargement(false);
-    if (error) { setErreur("Email ou mot de passe incorrect."); return; }
+    
+    if (error) { 
+      console.error("❌ Erreur Supabase :", error.message);
+      setErreur("Identifiant ou mot de passe incorrect."); 
+      return; 
+    }
+    
     fermer();
   };
+
 
   // ── Déconnexion
   const deconnecter = async () => { await supabase.auth.signOut(); fermer(); };
@@ -269,6 +367,115 @@ export default function Home() {
     navigator.clipboard.writeText(lienParrainage);
     setSucces("Lien copié !");
     setTimeout(() => setSucces(""), 2000);
+  };
+
+  // ── Demander la permission de notification
+  // ── Demander la permission de notification et sauvegarder le token
+  const activerNotifications = async () => {
+    if (!messaging) {
+      setErreur("Les notifications ne sont pas supportées sur ce navigateur.");
+      return;
+    }
+
+    try {
+      const permission = await Notification.requestPermission();
+      
+      if (permission === "granted") {
+        const token = await getToken(messaging, {
+          vapidKey: "BMHIE3x-D2DFKeuagBqeppGPCeNK386hT6TFcJB_Nb8j60Kiv0JbYmMA8CofPH0MkjVr9SMkuqxz-yXWO7DBwUM"
+        });
+
+        if (token) {
+          setFcmToken(token);
+          console.log("✅ Token FCM obtenu :", token);
+          
+          // 🆕 SAUVEGARDER LE TOKEN DANS SUPABASE
+          const { error: dbError } = await supabase
+            .from('profiles')
+            .update({ fcm_token: token })
+            .eq('id', user.id);
+
+          if (dbError) {
+            console.error("Erreur sauvegarde token:", dbError);
+            setErreur("Erreur lors de la sauvegarde du token.");
+          } else {
+            setSucces("🔔 Notifications activées et sauvegardées !");
+            setShowNotifBanner(false);
+            setTimeout(() => setSucces(""), 3000);
+          }
+        } else {
+          setErreur("Impossible d'obtenir le token de notification.");
+        }
+      } else {
+        setErreur("Permission de notification refusée.");
+        setShowNotifBanner(false);
+      }
+    } catch (err) {
+      console.error("Erreur notification:", err);
+      setErreur("Erreur lors de l'activation des notifications.");
+    }
+  };
+
+    // ── Mettre à jour l'email (avec diagnostic d'erreur)
+  const [nouvelEmail, setNouvelEmail] = useState("");
+  const mettreAJourEmail = async (e) => {
+    e.preventDefault();
+    setErreur("");
+    setSucces("");
+    
+    if (!nouvelEmail) { setErreur("Email obligatoire."); return; }
+    if (!user) { setErreur("Vous devez être connecté."); return; }
+    
+    // Vérification basique du format email
+    const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+    if (!emailRegex.test(nouvelEmail)) {
+      setErreur("Format d'email invalide.");
+      return;
+    }
+
+    setChargement(true);
+    
+    try {
+      // 1. Rafraîchir la session
+      const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
+      
+      if (refreshError || !refreshData?.session) {
+        setErreur("Session expirée. Veuillez vous reconnecter.");
+        setChargement(false);
+        fermer();
+        setTimeout(() => ouvrir("connexion"), 100);
+        return;
+      }
+
+      // 2. Mettre à jour l'email
+      const { data, error } = await supabase.auth.updateUser({ email: nouvelEmail });
+      
+      setChargement(false);
+      
+      if (error) { 
+        // 🔴 CECI VA NOUS DONNER LA VRAIE RAISON DU 500
+        console.error("🔴 ERREUR SUPABASE DÉTAILLÉE :", error); 
+        
+        if (error.message.includes("already registered")) {
+          setErreur("Cet email est déjà utilisé par un autre compte.");
+        } else {
+          setErreur(error.message || "Erreur lors de la mise à jour de l'email.");
+        }
+        return; 
+      }
+      
+      setSucces("✅ Lien de confirmation envoyé ! Vérifiez votre nouvelle boîte mail.");
+      setTimeout(() => { 
+        setNouvelEmail(""); 
+        fermer(); 
+        setSucces("");
+      }, 3000);
+      
+    } catch (err) {
+      console.error("🔴 ERREUR RÉSEAU/CRITIQUE :", err);
+      setErreur("Erreur réseau. Réessayez.");
+      setChargement(false);
+    }
   };
 
   // ── Upload fichier ambassadeur
@@ -591,58 +798,76 @@ export default function Home() {
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
               <span className="ov-logo">Blak<span>Rock</span></span>
-              {etapeInscription === 1 ? (
+                            {etapeInscription === 1 ? (
                 <>
                   <h2 className="ov-h">Créer un compte</h2>
                   <p className="ov-sub">Déjà inscrit ? <button onClick={() => { setEtapeInscription(1); ouvrir("connexion"); }}>Se connecter</button></p>
+                  
+                  {/* Sélecteur de mode */}
+                  <div style={{display:'flex', gap:'0.5rem', marginBottom:'1rem', background:'var(--bg)', padding:'0.25rem', borderRadius:'8px'}}>
+                    <button type="button" onClick={() => setModeInscription('email')} style={{flex:1, padding:'0.5rem', borderRadius:'6px', border:'none', fontWeight:600, background: modeInscription==='email' ? 'var(--blanc)' : 'transparent', boxShadow: modeInscription==='email' ? '0 2px 4px rgba(0,0,0,0.05)' : 'none'}}>
+                      📧 Par Email
+                    </button>
+                    <button type="button" onClick={() => setModeInscription('phone')} style={{flex:1, padding:'0.5rem', borderRadius:'6px', border:'none', fontWeight:600, background: modeInscription==='phone' ? 'var(--blanc)' : 'transparent', boxShadow: modeInscription==='phone' ? '0 2px 4px rgba(0,0,0,0.05)' : 'none'}}>
+                       Par Téléphone
+                    </button>
+                  </div>
+
                   <form className="of" onSubmit={inscrire}>
-                    <div className="oc"><label>Email *</label><input type="email" placeholder="vous@exemple.com" value={fInscription.email} onChange={e => setFInscription({...fInscription, email: e.target.value})} autoComplete="email" /></div>
-                    <div className="oc"><label>Téléphone</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} autoComplete="tel" /></div>
+                    <div className="oc"><label>Nom complet *</label><input type="text" placeholder="Ex: Jean Dupont" value={fInscription.nom} onChange={e => setFInscription({...fInscription, nom: e.target.value})} autoComplete="name" /></div>
                     
+                    {modeInscription === 'email' ? (
+                      <div className="oc"><label>Email *</label><input type="email" placeholder="vous@exemple.com" value={fInscription.email} onChange={e => setFInscription({...fInscription, email: e.target.value})} autoComplete="email" /></div>
+                    ) : (
+                      <div className="oc"><label>Numéro de téléphone *</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} autoComplete="tel" /></div>
+                    )}
+
+                    {/* En mode Email, on propose le téléphone en optionnel. En mode Téléphone, RIEN D'AUTRE. */}
+                    {modeInscription === 'email' && (
+                      <div className="oc"><label>Téléphone (Optionnel)</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} autoComplete="tel" /></div>
+                    )}
+
                     <div className="oc">
                       <label>Mot de passe *</label>
                       <div className="pwd-wrapper">
-                        <input 
-                          type={showPwdInsc ? "text" : "password"} 
-                          placeholder="Minimum 8 caractères" 
-                          value={fInscription.motdepasse || ""} 
-                          onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})}
-                          autoComplete="new-password"
-                        />
-                        <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc(!showPwdInsc)} aria-label="Afficher le mot de passe">
-                          {showPwdInsc ? "🙈" : "👁️"}
-                        </button>
+                        <input type={showPwdInsc ? "text" : "password"} placeholder="Minimum 8 caractères" value={fInscription.motdepasse || ""} onChange={e => setFInscription({...fInscription, motdepasse: e.target.value})} autoComplete="new-password" />
+                        <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc(!showPwdInsc)}>{showPwdInsc ? "🙈" : "👁️"}</button>
                       </div>
                     </div>
                     <div className="oc">
                       <label>Confirmer le mot de passe *</label>
                       <div className="pwd-wrapper">
-                        <input 
-                          type={showPwdInsc2 ? "text" : "password"} 
-                          placeholder="Répétez le mot de passe" 
-                          value={fInscription.motdepasse2 || ""} 
-                          onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})}
-                          autoComplete="new-password"
-                        />
-                        <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc2(!showPwdInsc2)} aria-label="Afficher le mot de passe">
-                          {showPwdInsc2 ? "🙈" : "👁️"}
-                        </button>
+                        <input type={showPwdInsc2 ? "text" : "password"} placeholder="Répétez le mot de passe" value={fInscription.motdepasse2 || ""} onChange={e => setFInscription({...fInscription, motdepasse2: e.target.value})} autoComplete="new-password" />
+                        <button type="button" className="pwd-toggle" onClick={() => setShowPwdInsc2(!showPwdInsc2)}>{showPwdInsc2 ? "" : "👁️"}</button>
                       </div>
                     </div>
                     
-                    <div className="oc">
-                      <label>Code de parrainage (Optionnel)</label>
-                      <input 
-                        type="text" 
-                        placeholder="Ex: A1B2C3D4" 
-                        value={codeParrainage} 
-                        onChange={e => setCodeParrainage(e.target.value.toUpperCase())}
-                        style={{textTransform: 'uppercase'}}
-                      />
-                      {codeParrainage && (
-                        <small style={{color: "#22c55e", fontSize: "0.75rem", marginTop: "4px", display: "block"}}>
-                          ✅ Code pré-rempli depuis le lien
-                        </small>
+                    {/* Code de parrainage masqué par défaut, affiché au clic */}
+                    <div style={{marginTop: '0.5rem'}}>
+                      <button 
+                        type="button" 
+                        onClick={() => setShowParrainage(!showParrainage)} 
+                        style={{background: 'none', border: 'none', color: 'var(--or)', fontSize: '0.85rem', fontWeight: 600, padding: 0, cursor: 'pointer'}}
+                      >
+                        {showParrainage ? "— Masquer le code de parrainage" : "+ J'ai un code de parrainage"}
+                      </button>
+                      
+                      {showParrainage && (
+                        <div className="oc" style={{marginTop: '0.75rem'}}>
+                          <label>Code de parrainage</label>
+                          <input 
+                            type="text" 
+                            placeholder="Ex: A1B2C3D4" 
+                            value={codeParrainage} 
+                            onChange={e => setCodeParrainage(e.target.value.toUpperCase())}
+                            style={{textTransform: 'uppercase'}}
+                          />
+                          {codeParrainage && (
+                            <small style={{color: "#22c55e", fontSize: "0.75rem", marginTop: "4px", display: "block"}}>
+                              ✅ Code pré-rempli depuis le lien
+                            </small>
+                          )}
+                        </div>
                       )}
                     </div>
 
@@ -650,8 +875,7 @@ export default function Home() {
                     <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Créer mon compte →"}</button>
                     <p className="omention">En créant un compte, vous acceptez nos <a>Conditions d&apos;utilisation</a>.</p>
                   </form>
-                </>
-              ) : (
+                </>              ) : (
                 <div className="o-confirm">
                   <div className="check-cercle">✓</div>
                   <h2 className="ov-h">Vérifiez votre email !</h2>
@@ -670,7 +894,19 @@ export default function Home() {
               <h2 className="ov-h">Se connecter</h2>
               <p className="ov-sub">Pas de compte ? <button onClick={() => ouvrir("inscription")}>Créer un compte</button></p>
               <form className="of" onSubmit={connecter}>
-                <div className="oc"><label>Email</label><input type="email" placeholder="vous@exemple.com" value={fConnexion.email} onChange={e => setFConnexion({...fConnexion, email: e.target.value})} autoComplete="email" /></div>
+                
+                {/* MODIFICATION ICI : Champ unique pour Email ou Téléphone */}
+                <div className="oc">
+                  <label>Email ou Numéro de téléphone</label>
+                  <input 
+                    type="text" 
+                    placeholder="vous@exemple.com ou 6XX XXX XXX" 
+                    value={fConnexion.identifiant} 
+                    onChange={e => setFConnexion({...fConnexion, identifiant: e.target.value})} 
+                    autoComplete="username" 
+                  />
+                </div>
+
                 <div className="oc">
                   <label>Mot de passe</label>
                   <div className="pwd-wrapper">
@@ -693,6 +929,7 @@ export default function Home() {
               </form>
             </div>
           )}
+
 
           {/* ── MOT DE PASSE OUBLIÉ ── */}
           {overlay === "mdp" && (
@@ -725,6 +962,7 @@ export default function Home() {
                 <button className="profil-item"><span className="pi">➕</span> Ajouter un compte</button>
                 <button className="profil-item"><span className="pi">📋</span> Documentation</button>
                 <button className="profil-item" onClick={() => ouvrir("ambassadeur")}><span className="pi">🏆</span> Ambassadeur</button>
+              <button className="profil-item" onClick={() => ouvrir("update-email")}><span className="pi">📧</span> Mettre à jour l'email</button>
                 <button className="profil-item rouge" onClick={deconnecter}><span className="pi">↩</span> Déconnexion</button>
               </div>
             </div>
@@ -1001,8 +1239,26 @@ export default function Home() {
               )}
             </div>
           )}
+
+                    {/* ── UPDATE EMAIL ── */}
+          {overlay === "update-email" && (
+            <div className="ov-box">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Mettre à jour l'email</h2>
+              <p className="ov-sub">Entrez votre vraie adresse email. Un lien de confirmation vous sera envoyé.</p>
+              <form className="of" onSubmit={mettreAJourEmail}>
+                <div className="oc"><label>Nouvel Email *</label><input type="email" placeholder="vous@exemple.com" value={nouvelEmail} onChange={e => setNouvelEmail(e.target.value)} /></div>
+                {erreur && <div className="o-err">{erreur}</div>}
+                {succes && <div className="o-ok-msg">{succes}</div>}
+                <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Envoyer le lien →"}</button>
+              </form>
+            </div>
+          )}
+
         </div>
-      )}
+        
+      )      }
 
       {/* ════════════════════════════════════════
       INTERFACE PRINCIPALE
@@ -1095,6 +1351,49 @@ export default function Home() {
 
         <p className="footer-copy">© 2026 BlakRock. Tous droits réservés.</p>
       </main>
+            {/* ════════════════════════════════════════
+      BANDEAU DE NOTIFICATION DISCRET
+      ═════════════════════════════════════════ */}
+      {showNotifBanner && (
+        <div style={{
+          position: "fixed",
+          bottom: "20px",
+          left: "50%",
+          transform: "translateX(-50%)",
+          background: "var(--noir)",
+          color: "var(--blanc)",
+          padding: "1rem 1.5rem",
+          borderRadius: "12px",
+          boxShadow: "0 8px 32px rgba(0,0,0,0.2)",
+          display: "flex",
+          alignItems: "center",
+          gap: "1rem",
+          zIndex: 1000,
+          maxWidth: "90vw",
+          width: "400px",
+          animation: "slideUp 0.3s ease"
+        }}>
+          <span style={{ fontSize: "1.5rem" }}>🔔</span>
+          <div style={{ flex: 1 }}>
+            <p style={{ fontSize: "0.875rem", fontWeight: 600, margin: 0 }}>Restez informé en temps réel</p>
+            <p style={{ fontSize: "0.75rem", color: "#A0A0A0", margin: "0.25rem 0 0 0" }}>Recevez vos dividendes et alertes directement ici.</p>
+          </div>
+          <div style={{ display: "flex", gap: "0.5rem" }}>
+            <button 
+              onClick={() => setShowNotifBanner(false)}
+              style={{ background: "transparent", border: "none", color: "#A0A0A0", fontSize: "0.8rem", cursor: "pointer", padding: "0.5rem" }}
+            >
+              Plus tard
+            </button>
+            <button 
+              onClick={activerNotifications}
+              style={{ background: "var(--or)", color: "var(--blanc)", border: "none", borderRadius: "6px", fontSize: "0.8rem", fontWeight: 600, cursor: "pointer", padding: "0.5rem 1rem" }}
+            >
+              Activer
+            </button>
+          </div>
+        </div>
+      )}
     </>
   );
 }

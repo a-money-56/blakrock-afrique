@@ -1,5 +1,24 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+// Fonction utilitaire pour envoyer une notification sans bloquer le processus principal
+async function notifyUser(userId: string, title: string, body: string) {
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
 
+    // On utilise fetch pour appeler notre fonction send-notification
+    await fetch(`${supabaseUrl}/functions/v1/send-notification`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${serviceRoleKey}`,
+      },
+      body: JSON.stringify({ userId, title, body }),
+    });
+  } catch (error) {
+    // On log l'erreur mais on ne fait pas planter l'achat/retrait si la notification échoue
+    console.error("⚠️ Échec de l'envoi de la notification :", error);
+  }
+}
 const corsHeaders = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
