@@ -1,5 +1,24 @@
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
 
+// ── Fonction utilitaire pour envoyer une notification
+async function notifyUser(userId: string, title: string, body: string) {
+  try {
+    const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
+    const serviceRoleKey = Deno.env.get("SERVICE_ROLE_KEY")!; // Utilise la clé correcte
+
+    await fetch(`${supabaseUrl}/functions/v1/send-notification`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "Authorization": `Bearer ${serviceRoleKey}`,
+      },
+      body: JSON.stringify({ userId, title, body }),
+    });
+  } catch (error) {
+    console.error("⚠️ Échec de l'envoi de la notification webhook :", error);
+  }
+}
+
 Deno.serve(async (req: Request) => {
   try {
     // 1. Vérification Signature FedaPay
@@ -41,7 +60,7 @@ Deno.serve(async (req: Request) => {
     // 3. Récupérer notre transaction (Idempotence)
     const { data: existingTx, error: fetchError } = await supabaseAdmin
       .from("transactions")
-      .select("*")
+      .select("*, profiles!inner(full_name)") // Jointure pour avoir le nom pour la notif
       .eq("provider_transaction_id", blakrockTxId)
       .single();
 
@@ -59,55 +78,48 @@ Deno.serve(async (req: Request) => {
     }
 
     // 5. Marquer la transaction comme complétée
+    // NOTE: Le trigger de base de données mettra AUTOMATIQUEMENT à jour le solde via la vue user_balances
     await supabaseAdmin
       .from("transactions")
       .update({ status: "completed", completed_at: new Date().toISOString() })
       .eq("id", existingTx.id);
 
     // ══════════════════════════════════════════════════════════════
-    // 6. TRAITEMENT SELON LE TYPE
+    // 6. TRAITEMENT SELON LE TYPE + NOTIFICATIONS
     // ══════════════════════════════════════════════════════════════
 
     if (existingTx.type === "deposit") {
       console.log("🔄 Traitement DÉPÔT...");
-      const { data: currentBalance } = await supabaseAdmin
-        .from("user_balances")
-        .select("balance")
-        .eq("user_id", existingTx.user_id)
-        .maybeSingle();
+      
+      // ✅ NOTIFICATION DÉPÔT
+      await notifyUser(
+        existingTx.user_id,
+        "✅ Dépôt confirmé !",
+        `Votre dépôt de ${montantAttendu} ${existingTx.currency} a été crédité avec succès sur votre compte.`
+      );
+      console.log("✅ Solde mis à jour automatiquement par le trigger et notification envoyée.");
 
-      const newBalance = (currentBalance?.balance || 0) + montantAttendu;
-      await supabaseAdmin
-        .from("user_balances")
-        .upsert({ user_id: existingTx.user_id, balance: newBalance });
-      console.log("✅ Solde crédité:", newBalance);
-
-    } 
-    else if (existingTx.type === "share_purchase" && existingTx.fund_share_id) {
+    } else if (existingTx.type === "share_purchase" && existingTx.fund_share_id) {
       console.log("🔄 Traitement ACHAT DE PACK...");
       
-      // Récupérer les infos du pack (prix et durée du cycle)
-      const { data: fundShare } = await supabaseAdmin
-        .from("fund_shares")
-        .select("unit_price, cycle_jours")
+      // ✅ CORRECTION : Utiliser 'tarif_plans' et 'price' au lieu de 'fund_shares' et 'unit_price'
+      const { data: pack, error: packError } = await supabaseAdmin
+        .from("tarif_plans")
+        .select("price, cycle_jours, nom, barils")
         .eq("id", existingTx.fund_share_id)
         .single();
 
-      if (!fundShare) {
-        console.error("❌ Fund share introuvable");
-        return new Response("Fund share introuvable", { status: 400 });
+      if (packError || !pack) {
+        console.error("❌ Pack introuvable");
+        return new Response("Pack introuvable", { status: 400 });
       }
 
-      const unitsAchetees = montantAttendu / Number(fundShare.unit_price);
-      const cycleJours = Number(fundShare.cycle_jours || 30);
-
-      // ⚠️ CALCUL DE LA DATE D'EXPIRATION FIGÉE À L'ACHAT
-      const dateDebut = new Date().toISOString();
+      const unitsAchetees = pack.barils || (montantAttendu / Number(pack.price));
+      const cycleJours = Number(pack.cycle_jours || 30);
       const dateExpiration = new Date(Date.now() + cycleJours * 24 * 60 * 60 * 1000).toISOString();
 
       console.log(`Barils: ${unitsAchetees}, Cycle: ${cycleJours}j, Expire le: ${dateExpiration}`);
 
-      // Vérifier si l'utilisateur a déjà ce pack
       const { data: existingInv } = await supabaseAdmin
         .from("investments")
         .select("*")
@@ -116,34 +128,39 @@ Deno.serve(async (req: Request) => {
         .maybeSingle();
 
       if (existingInv) {
-        // Mise à jour si le pack existe déjà
         await supabaseAdmin
           .from("investments")
           .update({ 
             units_held: Number(existingInv.units_held) + unitsAchetees,
-            date_fin: dateExpiration, // On repousse la date d'expiration
+            date_fin: dateExpiration,
             statut: 'actif'
           })
           .eq("id", existingInv.id);
       } else {
-        // Création d'un nouveau pack
         await supabaseAdmin.from("investments").insert({
           user_id: existingTx.user_id,
           fund_share_id: existingTx.fund_share_id,
           units_held: unitsAchetees,
-          average_purchase_price: fundShare.unit_price,
-          date_debut: dateDebut,
-          date_fin: dateExpiration, // DATE D'EXPIRATION FIGÉE
+          average_purchase_price: pack.price / unitsAchetees,
+          date_debut: new Date().toISOString(),
+          date_fin: dateExpiration,
           statut: 'actif'
         });
       }
-      console.log("✅ Investment mis à jour/créé avec date d'expiration");
+
+      // ✅ NOTIFICATION ACHAT DE PACK
+      await notifyUser(
+        existingTx.user_id,
+        "🎉 Achat confirmé !",
+        `Votre achat du pack "${pack.nom}" pour ${montantAttendu} ${existingTx.currency} a été validé. Vos barils sont ajoutés !`
+      );
+      console.log("✅ Investment mis à jour et notification envoyée.");
     }
 
     return new Response("OK", { status: 200 });
 
-  } catch (error) {
+  } catch (error: any) {
     console.error("❌ Erreur webhook:", error);
-    return new Response("Erreur traitée", { status: 200 });
+    return new Response("Erreur traitée", { status: 200 }); // Retourne 200 pour que FedaPay arrête de réessayer
   }
 });

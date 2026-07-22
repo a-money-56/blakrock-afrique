@@ -1094,7 +1094,7 @@ const [showParrainage, setShowParrainage] = useState(false);
             <div className="ov-box large">
               <button className="ov-close" onClick={fermer}>✕</button>
               <h2 className="ov-h">Acheter des barils</h2>
-              <p className="ov-sub" style={{marginBottom:"1.5rem"}}>1 baril = 1 action Dangote = 200 FCFA · Minimum 10 barils</p>
+              <p className="ov-sub" style={{marginBottom:"1.5rem"}}>acheter ici</p>
               {erreur && <div className="o-err" style={{marginBottom:"1rem"}}>{erreur}</div>}
               {succes && <div className="o-ok-msg" style={{marginBottom:"1rem"}}>{succes}</div>}
               <div className="packs-grid">
