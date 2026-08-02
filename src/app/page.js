@@ -18,6 +18,7 @@ const fmt = (n) => Number(n || 0).toLocaleString("fr-FR");
 // COMPOSANT PRINCIPAL
 // ============================================================
 export default function Home() {
+
   // État auth
   const [user, setUser] = useState(null);
   const [profil, setProfil] = useState(null);
@@ -579,20 +580,32 @@ const [showParrainage, setShowParrainage] = useState(false);
       );
 
       const data = await response.json();
+      
+      // 🚨 DIAGNOSTIC : On affiche exactement ce que le serveur renvoie
+console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
+
       if (!response.ok || data.error) {
+        console.error("❌ Erreur détectée :", data);
         setErreur(data.error || "Erreur lors de l'initiation du paiement.");
         setChargement(false);
         return;
       }
 
-      window.open(data.payment_url, "_blank");
-      setSucces("Redirection vers la page de paiement sécurisée...");
-      setTimeout(() => { setFDepot({ montant: "", moyen: "" }); fermer(); }, 2000);
+      // ✅ VÉRIFICATION DE SÉCURITÉ AVANT REDIRECTION
+      if (data.payment_url) {
+        console.log("✅ URL de paiement trouvée. Redirection en cours...");
+        window.location.href = data.payment_url;
+      } else {
+        console.error("❌ L'URL de paiement est manquante dans la réponse :", data);
+        setErreur("L'URL de paiement n'a pas été générée. Vérifiez les logs du serveur.");
+        setChargement(false);
+      }
+      
     } catch (err) {
       console.error("Erreur réseau:", err);
       setErreur("Erreur réseau. Réessayez.");
+      setChargement(false);
     }
-    setChargement(false);
   };
 
   const demanderRetrait = async () => {

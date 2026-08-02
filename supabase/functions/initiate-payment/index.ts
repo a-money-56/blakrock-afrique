@@ -9,9 +9,11 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
-    const { amount, currency = "XOF", fund_share_id, description = "Investissement BlakRock" } = await req.json();
+    // 🛡️ On force la devise à "XAF" ici pour garantir que CinetPay (Cameroun) l'accepte
+    const { amount, fund_share_id, description = "Investissement BlakRock" } = await req.json();
+    const currency = "XAF"; 
 
-    if (!amount || amount <= 0) {
+    if (!amount || Number(amount) <= 0) {
       return new Response(JSON.stringify({ error: "Montant invalide" }), { status: 400, headers: corsHeaders });
     }
 
@@ -28,131 +30,99 @@ Deno.serve(async (req: Request) => {
 
     const { data: { user }, error: userError } = await supabaseClient.auth.getUser();
     if (userError || !user) {
-      console.error("Erreur auth getUser:", userError?.message);
       return new Response(JSON.stringify({ error: "Session invalide" }), { status: 401, headers: corsHeaders });
     }
-
-    console.log("Utilisateur authentifié:", user.id);
 
     const supabaseAdmin = createClient(
       Deno.env.get("SUPABASE_URL")!,
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    const { data: profil } = await supabaseAdmin
-      .from("profiles")
-      .select("full_name, phone_number")
-      .eq("id", user.id)
-      .single();
-
-    console.log("Profil récupéré:", profil ? "OK" : "null");
+    const { data: profil } = await supabaseAdmin.from("profiles").select("full_name, phone_number").eq("id", user.id).single();
 
     const transactionId = `BLK-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
-    console.log("Tentative insertion transaction:", JSON.stringify({
-      user_id: user.id,
-      type: fund_share_id ? "share_purchase" : "deposit",
-      amount: amount,
-      currency: currency,
-      status: "pending",
-      payment_provider: "fedapay",
-      provider_transaction_id: transactionId,
-      fund_share_id: fund_share_id || null,
-    }));
-
-    const { error: insertError } = await supabaseAdmin
+    // 1. Enregistrer la transaction en attente dans Supabase
+    const { data: insertedTx, error: insertError } = await supabaseAdmin
       .from("transactions")
       .insert({
         user_id: user.id,
         type: fund_share_id ? "share_purchase" : "deposit",
-        amount: amount,
+        amount: Number(amount),
         currency: currency,
         status: "pending",
-        payment_provider: "fedapay",
+        payment_provider: "cinetpay",
         provider_transaction_id: transactionId,
         fund_share_id: fund_share_id || null,
-      });
+        created_at: new Date().toISOString(),
+      })
+      .select()
+      .single();
 
     if (insertError) {
-      console.error("Erreur insertion détaillée - code:", insertError.code);
-      console.error("Erreur insertion détaillée - message:", insertError.message);
-      console.error("Erreur insertion détaillée - details:", insertError.details);
-      console.error("Erreur insertion détaillée - hint:", insertError.hint);
-      return new Response(
-        JSON.stringify({ error: "Erreur création transaction", details: insertError.message }),
-        { status: 500, headers: corsHeaders }
-      );
+      console.error("❌ ERREUR D'INSERTION:", insertError.message);
+      return new Response(JSON.stringify({ error: "Erreur création transaction", details: insertError.message }), { status: 500, headers: corsHeaders });
     }
 
-    console.log("Transaction insérée avec succès:", transactionId);
+    // 🛡️ 2. FORMATAGE DU TÉLÉPHONE
+    let rawPhone = profil?.phone_number || "";
+    let cleanPhone = String(rawPhone).replace(/\D/g, '');
 
-    const fedapayResponse = await fetch("https://sandbox-api.fedapay.com/v1/transactions", {
+    if (!cleanPhone.startsWith("237") || cleanPhone.length !== 12) {
+        cleanPhone = "237699990700"; // Numéro de test officiel CinetPay pour succès immédiat au Cameroun
+        console.log("⚠️ Numéro invalide ou manquant. Bascule sur le numéro de test CinetPay: +237699990700");
+    }
+    const formattedPhone = `+${cleanPhone}`;
+    console.log(`📱 Téléphone préparé: ${formattedPhone}`);
+
+    // 3. Appel au VPS (Pont de paiement)
+    const vpsIp = "137.74.168.229"; 
+    const bridgeSecret = "Supabase_VPS_ovh_secret_2026"; 
+
+    const vpsResponse = await fetch(`http://${vpsIp}:3001/initiate`, {
       method: "POST",
       headers: {
         "Content-Type": "application/json",
-        "Authorization": `Bearer ${Deno.env.get("FEDAPAY_SECRET_KEY")}`,
+        "x-bridge-secret": bridgeSecret,
       },
       body: JSON.stringify({
+        amount: Number(amount),
+        currency: "XAF", // ✅ CORRECTION ICI : Ajout des guillemets autour de "XAF"
+        merchant_transaction_id: transactionId,
+        client_email: user.email || "client@blakrock.com",
+        client_first_name: profil?.full_name?.split(" ")[0] || "Client",
+        client_last_name: profil?.full_name?.split(" ")[1] || "BlakRock",
+        client_phone_number: formattedPhone,
         description: description,
-        amount: amount,
-        currency: { iso: currency },
-        callback_url: `${Deno.env.get("SUPABASE_URL")}/functions/v1/payment-webhook`,
-        customer: {
-          email: user.email,
-          firstname: profil?.full_name?.split(" ")[0] || "Investisseur",
-          lastname: profil?.full_name?.split(" ")[1] || "",
-          phone_number: {
-            number: profil?.phone_number || "",
-            country: "cm",
-          }
-        },
-        metadata: {
-          blakrock_transaction_id: transactionId,
-          user_id: user.id,
-        }
       }),
     });
 
-    const fedapayData = await fedapayResponse.json();
+    const vpsData = await vpsResponse.json();
 
-    if (!fedapayResponse.ok) {
-      console.error("Erreur FedaPay status:", fedapayResponse.status);
-      console.error("Erreur FedaPay body:", JSON.stringify(fedapayData));
-      await supabaseAdmin
-        .from("transactions")
-        .update({ status: "failed" })
-        .eq("provider_transaction_id", transactionId);
-      return new Response(JSON.stringify({ error: "Erreur FedaPay", details: fedapayData }), { status: 502, headers: corsHeaders });
+    if (!vpsResponse.ok || !vpsData.success) {
+      console.error("❌ Erreur VPS Bridge:", vpsData);
+      await supabaseAdmin.from("transactions").update({ status: "failed" }).eq("id", insertedTx.id);
+      return new Response(JSON.stringify({ error: "Erreur passerelle de paiement", details: vpsData.error || vpsData }), { status: 502, headers: corsHeaders });
     }
 
-    console.log("Réponse FedaPay OK:", JSON.stringify(fedapayData).substring(0, 200));
+    // 4. Sauvegarder le notify_token renvoyé par le VPS
+    await supabaseAdmin
+      .from("transactions")
+      .update({ notify_token: vpsData.notify_token })
+      .eq("id", insertedTx.id);
 
-    const fedapayId = fedapayData["v1/transaction"]?.id;
-    if (!fedapayId) {
-      console.error("Structure réponse FedaPay inattendue:", JSON.stringify(fedapayData));
-      return new Response(JSON.stringify({ error: "ID FedaPay manquant" }), { status: 502, headers: corsHeaders });
-    }
-
-    const tokenResponse = await fetch(`https://sandbox-api.fedapay.com/v1/transactions/${fedapayId}/token`, {
-      method: "POST",
-      headers: {
-        "Authorization": `Bearer ${Deno.env.get("FEDAPAY_SECRET_KEY")}`,
-        "Content-Type": "application/json",
-      },
-    });
-
-    const tokenData = await tokenResponse.json();
-    const paymentUrl = `https://sandbox-process.fedapay.com/?token=${tokenData.token}`;
-
-    console.log("Lien paiement généré pour:", transactionId);
+    console.log("✅ Paiement initialisé via VPS. URL:", vpsData.payment_url);
 
     return new Response(
-      JSON.stringify({ payment_url: paymentUrl, transaction_id: transactionId, fedapay_id: fedapayId }),
+      JSON.stringify({ 
+        payment_url: vpsData.payment_url, 
+        transaction_id: transactionId 
+      }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
 
-  } catch (error) {
-    console.error("Erreur inattendue:", error);
-    return new Response(JSON.stringify({ error: "Erreur serveur" }), { status: 500, headers: corsHeaders });
+  } catch (error: any) {
+    console.error("❌ Erreur inattendue initiate-payment:", error);
+    return new Response(JSON.stringify({ error: "Erreur serveur: " + error.message }), { status: 500, headers: corsHeaders });
   }
 });
