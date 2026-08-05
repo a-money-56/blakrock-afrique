@@ -122,6 +122,10 @@ export default function AdminDashboard() {
   const [settings, setSettings] = useState({ auto_withdrawals: true, parrainage_niveau1_pct: 5, parrainage_niveau2_pct: 2 });
   const [chargementSettings, setChargementSettings] = useState(false);
 
+  // NOUVEAU : États pour la documentation
+  const [docSettings, setDocSettings] = useState({ pdf_url: "", liens: [] });
+  const [chargementDoc, setChargementDoc] = useState(false);
+
   const [logs, setLogs] = useState([]);
   const [chargementLogs, setChargementLogs] = useState(false);
 
@@ -203,7 +207,6 @@ export default function AdminDashboard() {
         return;
       }
       const token = refreshData.session.access_token;
-      console.log("🔑 Token envoyé à l'Edge Function:", token ? token.substring(0, 30) + "..." : "NULL");
 
       const updates = {
         nom: plan.nom,
@@ -277,7 +280,6 @@ export default function AdminDashboard() {
     if (!confirm("Confirmer ce dépôt ? Le solde de l'utilisateur sera crédité et les bonus de parrainage distribués.")) return;
     
     try {
-      // 1. Rafraîchir le token pour éviter les erreurs 401
       const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
       if (refreshError || !refreshData?.session) {
         alert("Session expirée. Veuillez vous reconnecter.");
@@ -285,10 +287,8 @@ export default function AdminDashboard() {
         window.location.href = "/admin";
         return;
       }
-      
       const token = refreshData.session.access_token;
 
-      // 2. Appeler l'Edge Function sécurisée
       const response = await fetch(`${process.env.NEXT_PUBLIC_SUPABASE_URL}/functions/v1/admin-confirm-deposit`, {
         method: "POST",
         headers: {
@@ -300,7 +300,6 @@ export default function AdminDashboard() {
       });
 
       const data = await response.json();
-
       if (!response.ok || data.error) {
         alert("Erreur : " + (data.error || "Erreur inconnue"));
         return;
@@ -309,15 +308,12 @@ export default function AdminDashboard() {
       alert("✅ " + data.message);
       chargerDepots();
       chargerStatsFonds();
-      
     } catch (err) {
       console.error("Erreur confirmation dépôt:", err);
       alert("Erreur réseau lors de la confirmation.");
     }
   };
 
-
-  
   const chargerRetraits = async () => {
     setChargementRetraits(true);
     const { data: { session } } = await supabase.auth.getSession();
@@ -402,6 +398,58 @@ export default function AdminDashboard() {
       await fetch(`${base}/platform_settings?cle=eq.parrainage_niveau2_pct`, { method: 'PATCH', headers, body: JSON.stringify({ valeur: String(settings.parrainage_niveau2_pct) }) });
       alert("Paramètres sauvegardés !");
     } catch (err) { alert("Erreur lors de la sauvegarde."); }
+  };
+
+  // NOUVEAU : Charger les paramètres de documentation
+  const chargerDocSettings = async () => {
+    setChargementDoc(true);
+    const { data: { session } } = await supabase.auth.getSession();
+    const headers = { 'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, 'Authorization': `Bearer ${session.access_token}` };
+    const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+    try {
+      const res = await fetch(`${base}/app_settings?select=cle,valeur&cle=in.(doc_pdf_url,doc_liens_presse)`, { headers });
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        const pdf = data.find(d => d.cle === 'doc_pdf_url')?.valeur || "";
+        const liensRaw = data.find(d => d.cle === 'doc_liens_presse')?.valeur || "[]";
+        setDocSettings({ pdf_url: pdf, liens: JSON.parse(liensRaw) });
+      }
+    } catch (err) { console.error("Erreur chargement doc settings:", err); }
+    setChargementDoc(false);
+  };
+
+  // NOUVEAU : Sauvegarder les paramètres de documentation (Upsert)
+  const sauvegarderDocSettings = async () => {
+    setChargementDoc(true);
+    const { data: { session } } = await supabase.auth.getSession();
+    const headers = { 
+      'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY, 
+      'Authorization': `Bearer ${session.access_token}`, 
+      'Content-Type': 'application/json',
+      'Prefer': 'resolution=merge-duplicates' // Active l'upsert (création ou mise à jour)
+    };
+    const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
+    try {
+      // 1. Sauvegarder l'URL du PDF
+      await fetch(`${base}/app_settings`, { 
+        method: 'POST', 
+        headers, 
+        body: JSON.stringify({ cle: 'doc_pdf_url', valeur: docSettings.pdf_url }) 
+      });
+      
+      // 2. Sauvegarder les liens (en tant que chaîne JSON)
+      await fetch(`${base}/app_settings`, { 
+        method: 'POST', 
+        headers, 
+        body: JSON.stringify({ cle: 'doc_liens_presse', valeur: JSON.stringify(docSettings.liens) }) 
+      });
+      alert("✅ Documentation mise à jour avec succès !");
+      chargerDocSettings(); // Recharger pour être sûr
+    } catch (err) { 
+      alert("Erreur lors de la sauvegarde."); 
+      console.error(err);
+    }
+    setChargementDoc(false);
   };
 
   const uploaderImage = async (fichier) => {
@@ -510,6 +558,7 @@ export default function AdminDashboard() {
             <button className={`s-item ${onglet==="utilisateurs"?"on":""}`} onClick={() => setOnglet("utilisateurs")}>👥 Utilisateurs</button>
             <button className={`s-item ${onglet==="fonds"?"on":""}`} onClick={() => { setOnglet("fonds"); chargerStatsFonds(); chargerDepots(); chargerRetraits(); chargerSettings(); }}>💰 Fonds</button>
             <button className={`s-item ${onglet==="tarifs"?"on":""}`} onClick={() => { setOnglet("tarifs"); chargerPlans(); }}>📊 Tarifs</button>
+            <button className={`s-item ${onglet==="documentation"?"on":""}`} onClick={() => { setOnglet("documentation"); chargerDocSettings(); }}>📚 Documentation</button>
             <button className={`s-item ${onglet==="logs"?"on":""}`} onClick={() => { setOnglet("logs"); chargerLogs(); }}>📋 Logs d'Audit</button>
           </nav>
           <button className="s-deco" onClick={deconnecter}>↩ Déconnexion</button>
@@ -557,7 +606,6 @@ export default function AdminDashboard() {
                 </table>
               )}
               
-              {/* PARAMÈTRES DE CONFIGURATION */}
               <div style={{marginTop:"2.5rem", background:"var(--panel)", padding:"1.5rem", borderRadius:"12px", border:"1px solid var(--gris-clair)"}}>
                 <h2 style={{fontSize:"1.1rem", fontWeight:700, marginBottom:"1.5rem"}}>⚙️ Configuration des paiements et parrainage</h2>
                 {chargementSettings ? (<p style={{ color: "var(--gris)" }}>Chargement des paramètres...</p>) : (
@@ -594,7 +642,6 @@ export default function AdminDashboard() {
                 <div className="stat-card"><p className="stat-val" style={{color: statsFonds.retraits_en_attente > 0 ? "var(--rouge)" : "var(--blanc)"}}>{statsFonds.retraits_en_attente}</p><p className="stat-lbl">Retraits en attente</p></div>
               </div>
 
-              {/* LISTE DES DÉPÔTS EN ATTENTE */}
               <div style={{marginTop:"2.5rem"}}>
                 <h2 style={{fontSize:"1.1rem", fontWeight:700, marginBottom:"1rem", display:"flex", justifyContent:"space-between", alignItems:"center"}}>
                   Dépôts en attente de confirmation
@@ -626,7 +673,6 @@ export default function AdminDashboard() {
                 )}
               </div>
 
-              {/* LISTE DES RETRAITS EN ATTENTE */}
               <div style={{marginTop:"2.5rem"}}>
                 <h2 style={{fontSize:"1.1rem", fontWeight:700, marginBottom:"1rem", display:"flex", justifyContent:"space-between", alignItems:"center"}}>
                   Retraits en attente de validation
@@ -686,6 +732,94 @@ export default function AdminDashboard() {
                   </tbody>
                 </table>
               )}
+            </>
+          )}
+
+          {/* NOUVEAU : Onglet Documentation */}
+          {onglet === "documentation" && (
+            <>
+              <h1 className="ptitle">Documentation & Support</h1>
+              <p className="psub">Gérez le guide PDF et les liens de presse affichés aux utilisateurs.</p>
+              
+              <div style={{background:"var(--panel)", padding:"1.5rem", borderRadius:"12px", border:"1px solid var(--gris-clair)", marginBottom:"1.5rem"}}>
+                <h2 style={{fontSize:"1rem", fontWeight:700, marginBottom:"1rem"}}>📄 Guide d'utilisation (PDF)</h2>
+                <label style={{fontSize:".7rem", color:"var(--gris)", textTransform:"uppercase", display:"block", marginBottom:".5rem"}}>URL du fichier PDF</label>
+                <input 
+                  type="text" 
+                  value={docSettings.pdf_url} 
+                  onChange={e => setDocSettings({...docSettings, pdf_url: e.target.value})} 
+                  placeholder="https://..." 
+                  style={{width:"100%", background:"var(--bg)", border:"1px solid var(--gris-clair)", color:"var(--blanc)", padding:".8rem", borderRadius:"8px", marginBottom:"1rem"}} 
+                />
+                <p style={{fontSize:".75rem", color:"var(--gris)"}}>Astuce : Uploadez votre PDF dans Supabase Storage et copiez-collez l'URL publique ici.</p>
+              </div>
+
+              <div style={{background:"var(--panel)", padding:"1.5rem", borderRadius:"12px", border:"1px solid var(--gris-clair)"}}>
+                <div style={{display:"flex", justifyContent:"space-between", alignItems:"center", marginBottom:"1rem"}}>
+                  <h2 style={{fontSize:"1rem", fontWeight:700}}>📰 Liens de presse / Articles</h2>
+                  <button 
+                    onClick={() => setDocSettings({...docSettings, liens: [...docSettings.liens, { titre: "", url: "" }]})} 
+                    style={{background:"var(--vert)", color:"#000", border:"none", padding:".5rem 1rem", borderRadius:"6px", fontWeight:700, fontSize:".8rem", cursor:"pointer"}}
+                  >
+                    + Ajouter un lien
+                  </button>
+                </div>
+                
+                {docSettings.liens.map((lien, index) => (
+                  <div key={index} style={{display:"grid", gridTemplateColumns:"1fr 1fr auto", gap:".7rem", marginBottom:".7rem", alignItems:"end"}}>
+                    <div>
+                      <label style={{fontSize:".7rem", color:"var(--gris)", display:"block", marginBottom:".3rem"}}>Titre de l'article</label>
+                      <input 
+                        type="text" 
+                        value={lien.titre} 
+                        onChange={e => {
+                          const newLiens = [...docSettings.liens];
+                          newLiens[index].titre = e.target.value;
+                          setDocSettings({...docSettings, liens: newLiens});
+                        }}
+                        placeholder="Ex: BlakRock dans la presse" 
+                        style={{width:"100%", background:"var(--bg)", border:"1px solid var(--gris-clair)", color:"var(--blanc)", padding:".7rem", borderRadius:"6px"}} 
+                      />
+                    </div>
+                    <div>
+                      <label style={{fontSize:".7rem", color:"var(--gris)", display:"block", marginBottom:".3rem"}}>URL du lien</label>
+                      <input 
+                        type="text" 
+                        value={lien.url} 
+                        onChange={e => {
+                          const newLiens = [...docSettings.liens];
+                          newLiens[index].url = e.target.value;
+                          setDocSettings({...docSettings, liens: newLiens});
+                        }}
+                        placeholder="https://..." 
+                        style={{width:"100%", background:"var(--bg)", border:"1px solid var(--gris-clair)", color:"var(--blanc)", padding:".7rem", borderRadius:"6px"}} 
+                      />
+                    </div>
+                    <button 
+                      onClick={() => {
+                        const newLiens = docSettings.liens.filter((_, i) => i !== index);
+                        setDocSettings({...docSettings, liens: newLiens});
+                      }}
+                      style={{background:"var(--rouge)", color:"#fff", border:"none", padding:".7rem", borderRadius:"6px", cursor:"pointer", fontSize:"1.2rem", lineHeight:1, height:"42px"}}
+                      title="Supprimer ce lien"
+                    >
+                      🗑️
+                    </button>
+                  </div>
+                ))}
+                
+                {docSettings.liens.length === 0 && (
+                  <p style={{fontSize:".85rem", color:"var(--gris)", fontStyle:"italic", textAlign:"center", padding:"1rem"}}>Aucun lien ajouté pour le moment.</p>
+                )}
+
+                <button 
+                  onClick={sauvegarderDocSettings} 
+                  disabled={chargementDoc} 
+                  style={{marginTop:"1.5rem", background:"var(--or)", color:"#000", border:"none", padding:".8rem 1.5rem", borderRadius:"8px", fontWeight:700, cursor:"pointer", width:"100%"}}
+                >
+                  {chargementDoc ? "Sauvegarde en cours..." : "💾 Sauvegarder la documentation"}
+                </button>
+              </div>
             </>
           )}
 

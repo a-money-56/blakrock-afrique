@@ -2,7 +2,7 @@
 
 import { useState, useEffect, useRef } from "react";
 import { supabase } from "@/lib/supabase";
-   import { messaging, getToken, onMessage } from "@/lib/firebase";
+import { messaging, getToken, onMessage } from "@/lib/firebase";
 
 const TYPES = {
   deposit: { label: "Dépôt", couleur: "#22c55e", signe: "+" },
@@ -14,12 +14,7 @@ const TYPES = {
 
 const fmt = (n) => Number(n || 0).toLocaleString("fr-FR");
 
-// ============================================================
-// COMPOSANT PRINCIPAL
-// ============================================================
 export default function Home() {
-
-  // État auth
   const [user, setUser] = useState(null);
   const [profil, setProfil] = useState(null);
   const [solde, setSolde] = useState(0);
@@ -28,83 +23,61 @@ export default function Home() {
   const [totalBarils, setTotalBarils] = useState(1250450);
   const [transactions, setTransactions] = useState([]);
   const [soldeVisible, setSoldeVisible] = useState(true);
-
-  // Overlays
   const [overlay, setOverlay] = useState(null);
   const [popupLogo, setPopupLogo] = useState(false);
-
-  // Formulaires
   const [fInscription, setFInscription] = useState({ nom: "", email: "", telephone: "", motdepasse: "", motdepasse2: "" });
-  const [modeInscription, setModeInscription] = useState('email'); // 'email' ou 'phone'
-const [showParrainage, setShowParrainage] = useState(false);
+  const [modeInscription, setModeInscription] = useState('email');
+  const [showParrainage, setShowParrainage] = useState(false);
   const [fConnexion, setFConnexion] = useState({ identifiant: "", motdepasse: "" });
   const [fMdp, setFMdp] = useState({ email: "" });
   const [fDepot, setFDepot] = useState({ montant: "", moyen: "" });
   const [fRetrait, setFRetrait] = useState({ montant: "", moyen: "", numero: "" });
   const [fAmbassadeur, setFAmbassadeur] = useState({ 
     nom: "", anniversaire: "", sexe: "", pays: "", ville: "", 
-    photo: null, piece: null,
-    photoUrl: "", pieceUrl: "" 
+    photo: null, piece: null, photoUrl: "", pieceUrl: "" 
   });
   const [uploadEnCours, setUploadEnCours] = useState(false);
-  
-  // États pour afficher/masquer les mots de passe
   const [showPwdInsc, setShowPwdInsc] = useState(false);
   const [showPwdInsc2, setShowPwdInsc2] = useState(false);
   const [showPwdConn, setShowPwdConn] = useState(false);
-
-  // NOUVEAU : État pour le code de parrainage
   const [codeParrainage, setCodeParrainage] = useState("");
-
   const [erreur, setErreur] = useState("");
   const [succes, setSucces] = useState("");
   const [chargement, setChargement] = useState(false);
   const [etapeInscription, setEtapeInscription] = useState(1);
-  
-  // États pour les notifications
   const [showNotifBanner, setShowNotifBanner] = useState(false);
   const [fcmToken, setFcmToken] = useState(null);
-  
+  const [nouvelEmail, setNouvelEmail] = useState("");
+  const [docData, setDocData] = useState({ pdf_url: "", liens: [] });
   const logoRef = useRef(null);
 
-
-    // ── Écouter les notifications en premier plan (quand l'onglet est actif)
   useEffect(() => {
     if (user && messaging) {
       const unsubscribe = onMessage(messaging, (payload) => {
-        console.log("🔔 Message reçu en premier plan :", payload);
-        
-        // Si l'utilisateur a autorisé les notifications natives, on les affiche
         if (Notification.permission === "granted") {
           new Notification(payload.notification.title, {
             body: payload.notification.body,
-            icon: "/favicon.ico" // ou l'URL de ton logo si tu en as un dans /public
+            icon: "/favicon.ico"
           });
         } else {
-          // Sinon, on utilise ton système de message de succès existant
           setSucces(`${payload.notification.title} : ${payload.notification.body}`);
           setTimeout(() => setSucces(""), 4000);
         }
       });
-
-      // Nettoyage à la déconnexion
       return () => unsubscribe();
     }
   }, [user]);
 
-  // ── Détecter le code de parrainage dans l'URL (?ref=XXXX)
   useEffect(() => {
     if (typeof window !== "undefined") {
       const urlParams = new URLSearchParams(window.location.search);
       const refCode = urlParams.get('ref');
       if (refCode) {
-        console.log("Code de parrainage détecté dans l'URL:", refCode);
         setCodeParrainage(refCode.toUpperCase());
       }
     }
   }, []);
 
-  // ── Auth au chargement
   useEffect(() => {
     const init = async () => {
       const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
@@ -129,23 +102,37 @@ const [showParrainage, setShowParrainage] = useState(false);
     return () => subscription.unsubscribe();
   }, []);
 
-  // ── Fermer popup logo si clic ailleurs
   useEffect(() => {
     const fn = (e) => { if (logoRef.current && !logoRef.current.contains(e.target)) setPopupLogo(false); };
     document.addEventListener("mousedown", fn);
     return () => document.removeEventListener("mousedown", fn);
   }, []);
 
-  // ── Bloquer scroll quand overlay ouvert
   useEffect(() => {
     document.body.style.overflow = overlay ? "hidden" : "";
     return () => { document.body.style.overflow = ""; };
   }, [overlay]);
 
+  useEffect(() => {
+    if (user && !fcmToken && typeof window !== "undefined") {
+      if (Notification.permission !== "denied") {
+        const timer = setTimeout(() => {
+          setShowNotifBanner(true);
+        }, 2000);
+        return () => clearTimeout(timer);
+      }
+    }
+  }, [user, fcmToken]);
+
+  useEffect(() => {
+    const fn = (e) => { if (e.key === "Escape") fermer(); };
+    window.addEventListener("keydown", fn);
+    return () => window.removeEventListener("keydown", fn);
+  }, []);
+
   const chargerProfil = async (u, token) => {
     setUser(u);
     if (!token) return;
-
     const headers = {
       'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
       'Authorization': `Bearer ${token}`,
@@ -177,74 +164,91 @@ const [showParrainage, setShowParrainage] = useState(false);
   const chargerPlans = async () => {
     const rawUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
     const cleanBase = rawUrl.trim().replace(/\/$/, "");
-    
     const headers = {
       'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
       'Content-Type': 'application/json',
     };
-    
     const fullUrl = `${cleanBase}/rest/v1/tarif_plans?select=*&actif=eq.true&order=ordre_affichage.asc`;
-
     try {
       const res = await fetch(fullUrl, { headers });
-      if (!res.ok) {
-        console.error("❌ Erreur HTTP :", res.status, res.statusText);
-      }
+      if (!res.ok) console.error("❌ Erreur HTTP :", res.status, res.statusText);
       const data = await res.json();
       setPlans(Array.isArray(data) ? data : []);
     } catch (err) {
-      console.error("❌ Erreur chargement plans (détail) :", err);
+      console.error("❌ Erreur chargement plans :", err);
     }
   };
-
-    // ── Vérifier les permissions de notification à la connexion
-  useEffect(() => {
-    if (user && !fcmToken && typeof window !== "undefined") {
-      // Si l'utilisateur est connecté, qu'on n'a pas encore de token, 
-      // et que la permission n'est pas déjà refusée, on affiche le bandeau après 2 secondes
-      if (Notification.permission !== "denied") {
-        const timer = setTimeout(() => {
-          setShowNotifBanner(true);
-        }, 2000);
-        return () => clearTimeout(timer);
-      }
-    }
-  }, [user, fcmToken]);
-  
-  // ── Escape ferme overlay
-  useEffect(() => {
-    const fn = (e) => { if (e.key === "Escape") fermer(); };
-    window.addEventListener("keydown", fn);
-    return () => window.removeEventListener("keydown", fn);
-  }, []);
 
   const ouvrir = (type) => {
     setOverlay(type);
     setErreur("");
     setSucces("");
     if (type === "acheter") chargerPlans();
+    if (type === "documentation") chargerDocumentation();
   };
 
   const fermer = () => { setOverlay(null); setErreur(""); setSucces(""); };
 
-  // ── Inscription (CORRIGÉE : Ajout de full_name pour éviter l'erreur 500 Supabase)
-  // ── Inscription (LOGIQUE EMAIL OU TÉLÉPHONE)
+  const getComptesLocaux = () => {
+    if (typeof window === "undefined") return [];
+    const comptes = localStorage.getItem("blakrock_comptes");
+    return comptes ? JSON.parse(comptes) : [];
+  };
+
+  const ajouterCompteLocal = (email) => {
+    let comptes = getComptesLocaux();
+    if (!comptes.includes(email)) {
+      if (comptes.length >= 2) comptes.shift();
+      comptes.push(email);
+      localStorage.setItem("blakrock_comptes", JSON.stringify(comptes));
+    }
+  };
+
+  const changerDeCompte = async () => {
+    await supabase.auth.signOut();
+    setUser(null); setProfil(null); setSolde(0); setBarils(0); setTransactions([]);
+    setSucces("Déconnecté. Veuillez vous connecter à votre autre compte.");
+    ouvrir("connexion");
+  };
+
+  const chargerDocumentation = async () => {
+    try {
+      const { data, error } = await supabase
+        .from("app_settings")
+        .select("cle, valeur")
+        .in("cle", ["doc_pdf_url", "doc_liens_presse"]);
+      
+      if (!error && data) {
+        const pdf = data.find(d => d.cle === "doc_pdf_url")?.valeur || "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf";
+        const liensRaw = data.find(d => d.cle === "doc_liens_presse")?.valeur || "[]";
+        setDocData({ pdf_url: pdf, liens: JSON.parse(liensRaw) });
+      } else {
+        setDocData({
+          pdf_url: "https://www.w3.org/WAI/ER/tests/xhtml/testfiles/resources/pdf/dummy.pdf",
+          liens: [
+            { titre: "Article sur BlakRock - TechAfrique", url: "https://example.com/article1" },
+            { titre: "BlakRock élu meilleur projet 2026", url: "https://example.com/article2" }
+          ]
+        });
+      }
+    } catch (err) {
+      console.error("Erreur chargement doc:", err);
+    }
+  };
+
   const inscrire = async (e) => {
     e.preventDefault();
     setErreur("");
     
-    // Validations de base
     if (!fInscription.motdepasse) { setErreur("Mot de passe obligatoire."); return; }
     if (fInscription.motdepasse.length < 8) { setErreur("Mot de passe : minimum 8 caractères."); return; }
     if (fInscription.motdepasse !== fInscription.motdepasse2) { setErreur("Les mots de passe ne correspondent pas."); return; }
     if (!fInscription.nom) { setErreur("Nom complet obligatoire."); return; }
 
-    // Logique Email vs Téléphone
     let finalEmail = fInscription.email;
     if (modeInscription === 'phone') {
        if (!fInscription.telephone) { setErreur("Numéro de téléphone obligatoire."); return; }
        if (!finalEmail) {
-          // Création de l'email fictif si non fourni (ex: 699999999@blakrock.phone)
           const cleanPhone = fInscription.telephone.replace(/[^0-9]/g, '');
           finalEmail = `${cleanPhone}@blakrock.phone`;
        }
@@ -254,7 +258,6 @@ const [showParrainage, setShowParrainage] = useState(false);
 
     setChargement(true);
     
-    // 1. Vérifier le code de parrainage
     let parrainId = null;
     if (codeParrainage && codeParrainage.trim().length >= 6) {
       const cleanCode = codeParrainage.trim().toUpperCase();
@@ -272,13 +275,12 @@ const [showParrainage, setShowParrainage] = useState(false);
       parrainId = parrainData.id;
     }
 
-    // 2. Appel à Supabase Auth
     const { data, error } = await supabase.auth.signUp({
       email: finalEmail,
       password: fInscription.motdepasse,
       options: {
         data: { 
-          full_name: fInscription.nom, // Envoie le vrai nom au trigger
+          full_name: fInscription.nom,
           phone_number: fInscription.telephone 
         }
       }
@@ -290,7 +292,6 @@ const [showParrainage, setShowParrainage] = useState(false);
       return; 
     }
 
-    // 3. Lier le parrain si nécessaire
     if (data?.user && parrainId) {
       await supabase
         .from('profiles')
@@ -302,8 +303,6 @@ const [showParrainage, setShowParrainage] = useState(false);
     setEtapeInscription(2);
   };
 
-  
-  // ── Connexion (EMAIL OU TÉLÉPHONE)
   const connecter = async (e) => {
     e.preventDefault();
     setErreur("");
@@ -315,19 +314,13 @@ const [showParrainage, setShowParrainage] = useState(false);
     
     setChargement(true);
 
-    // Détection intelligente : Est-ce un email ou un téléphone ?
     let emailDeConnexion = fConnexion.identifiant;
     
     if (!emailDeConnexion.includes('@')) {
-      // C'est un numéro : on enlève TOUT ce qui n'est pas un chiffre
       const cleanPhone = emailDeConnexion.replace(/[^0-9]/g, '');
       emailDeConnexion = `${cleanPhone}@blakrock.phone`;
     }
 
-    // 🔍 ESPION : On affiche l'email exact dans la console
-    console.log("🔍 Email généré pour la connexion :", emailDeConnexion);
-
-    // Appel à Supabase
     const { error } = await supabase.auth.signInWithPassword({ 
       email: emailDeConnexion, 
       password: fConnexion.motdepasse 
@@ -341,14 +334,12 @@ const [showParrainage, setShowParrainage] = useState(false);
       return; 
     }
     
+    ajouterCompteLocal(emailDeConnexion);
     fermer();
   };
 
-
-  // ── Déconnexion
   const deconnecter = async () => { await supabase.auth.signOut(); fermer(); };
 
-  // ── Mot de passe oublié
   const resetMdp = async (e) => {
     e.preventDefault(); setErreur("");
     if (!fMdp.email) { setErreur("Entrez votre email."); return; }
@@ -359,7 +350,6 @@ const [showParrainage, setShowParrainage] = useState(false);
     setSucces("Email de réinitialisation envoyé !");
   };
 
-  // ── Lien de parrainage
   const lienParrainage = profil?.referral_code
     ? `${typeof window !== "undefined" ? window.location.origin : ""}?ref=${profil.referral_code}`
     : "";
@@ -370,8 +360,6 @@ const [showParrainage, setShowParrainage] = useState(false);
     setTimeout(() => setSucces(""), 2000);
   };
 
-  // ── Demander la permission de notification
-  // ── Demander la permission de notification et sauvegarder le token
   const activerNotifications = async () => {
     if (!messaging) {
       setErreur("Les notifications ne sont pas supportées sur ce navigateur.");
@@ -388,9 +376,6 @@ const [showParrainage, setShowParrainage] = useState(false);
 
         if (token) {
           setFcmToken(token);
-          console.log("✅ Token FCM obtenu :", token);
-          
-          // 🆕 SAUVEGARDER LE TOKEN DANS SUPABASE
           const { error: dbError } = await supabase
             .from('profiles')
             .update({ fcm_token: token })
@@ -417,8 +402,6 @@ const [showParrainage, setShowParrainage] = useState(false);
     }
   };
 
-    // ── Mettre à jour l'email (avec diagnostic d'erreur)
-  const [nouvelEmail, setNouvelEmail] = useState("");
   const mettreAJourEmail = async (e) => {
     e.preventDefault();
     setErreur("");
@@ -427,7 +410,6 @@ const [showParrainage, setShowParrainage] = useState(false);
     if (!nouvelEmail) { setErreur("Email obligatoire."); return; }
     if (!user) { setErreur("Vous devez être connecté."); return; }
     
-    // Vérification basique du format email
     const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
     if (!emailRegex.test(nouvelEmail)) {
       setErreur("Format d'email invalide.");
@@ -437,7 +419,6 @@ const [showParrainage, setShowParrainage] = useState(false);
     setChargement(true);
     
     try {
-      // 1. Rafraîchir la session
       const { data: refreshData, error: refreshError } = await supabase.auth.refreshSession();
       
       if (refreshError || !refreshData?.session) {
@@ -448,13 +429,11 @@ const [showParrainage, setShowParrainage] = useState(false);
         return;
       }
 
-      // 2. Mettre à jour l'email
       const { data, error } = await supabase.auth.updateUser({ email: nouvelEmail });
       
       setChargement(false);
       
       if (error) { 
-        // 🔴 CECI VA NOUS DONNER LA VRAIE RAISON DU 500
         console.error("🔴 ERREUR SUPABASE DÉTAILLÉE :", error); 
         
         if (error.message.includes("already registered")) {
@@ -479,7 +458,6 @@ const [showParrainage, setShowParrainage] = useState(false);
     }
   };
 
-  // ── Upload fichier ambassadeur
   const uploaderFichierAmbassadeur = async (fichier, type) => {
     if (!fichier) return null;
     const nomFichier = `${Date.now()}-${user.id}-${type}-${fichier.name}`;
@@ -573,7 +551,7 @@ const [showParrainage, setShowParrainage] = useState(false);
           },
           body: JSON.stringify({
             amount: Number(fDepot.montant),
-            currency: "XOF",
+            currency: "XAF",
             description: `Dépôt BlakRock — ${fDepot.moyen}`,
           }),
         }
@@ -581,8 +559,7 @@ const [showParrainage, setShowParrainage] = useState(false);
 
       const data = await response.json();
       
-      // 🚨 DIAGNOSTIC : On affiche exactement ce que le serveur renvoie
-console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
+      console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
 
       if (!response.ok || data.error) {
         console.error("❌ Erreur détectée :", data);
@@ -591,7 +568,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
         return;
       }
 
-      // ✅ VÉRIFICATION DE SÉCURITÉ AVANT REDIRECTION
       if (data.payment_url) {
         console.log("✅ URL de paiement trouvée. Redirection en cours...");
         window.location.href = data.payment_url;
@@ -800,23 +776,18 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
         }
       `}</style>
 
-      {/* ════════════════════════════════════════
-      OVERLAYS
-      ═════════════════════════════════════════ */}
       {overlay && (
         <div className="ov-fond" onClick={(e) => { if (e.target === e.currentTarget) fermer(); }}>
           
-          {/* ── INSCRIPTION ── */}
           {overlay === "inscription" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
               <span className="ov-logo">Blak<span>Rock</span></span>
-                            {etapeInscription === 1 ? (
+              {etapeInscription === 1 ? (
                 <>
                   <h2 className="ov-h">Créer un compte</h2>
                   <p className="ov-sub">Déjà inscrit ? <button onClick={() => { setEtapeInscription(1); ouvrir("connexion"); }}>Se connecter</button></p>
                   
-                  {/* Sélecteur de mode */}
                   <div style={{display:'flex', gap:'0.5rem', marginBottom:'1rem', background:'var(--bg)', padding:'0.25rem', borderRadius:'8px'}}>
                     <button type="button" onClick={() => setModeInscription('email')} style={{flex:1, padding:'0.5rem', borderRadius:'6px', border:'none', fontWeight:600, background: modeInscription==='email' ? 'var(--blanc)' : 'transparent', boxShadow: modeInscription==='email' ? '0 2px 4px rgba(0,0,0,0.05)' : 'none'}}>
                       📧 Par Email
@@ -835,7 +806,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
                       <div className="oc"><label>Numéro de téléphone *</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} autoComplete="tel" /></div>
                     )}
 
-                    {/* En mode Email, on propose le téléphone en optionnel. En mode Téléphone, RIEN D'AUTRE. */}
                     {modeInscription === 'email' && (
                       <div className="oc"><label>Téléphone (Optionnel)</label><input type="tel" placeholder="+237 6XX XXX XXX" value={fInscription.telephone} onChange={e => setFInscription({...fInscription, telephone: e.target.value})} autoComplete="tel" /></div>
                     )}
@@ -855,7 +825,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
                       </div>
                     </div>
                     
-                    {/* Code de parrainage masqué par défaut, affiché au clic */}
                     <div style={{marginTop: '0.5rem'}}>
                       <button 
                         type="button" 
@@ -888,7 +857,8 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
                     <button type="submit" className="obtn" disabled={chargement}>{chargement ? <span className="spin" /> : "Créer mon compte →"}</button>
                     <p className="omention">En créant un compte, vous acceptez nos <a>Conditions d&apos;utilisation</a>.</p>
                   </form>
-                </>              ) : (
+                </>
+              ) : (
                 <div className="o-confirm">
                   <div className="check-cercle">✓</div>
                   <h2 className="ov-h">Vérifiez votre email !</h2>
@@ -899,7 +869,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-          {/* ── CONNEXION ── */}
           {overlay === "connexion" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -907,8 +876,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
               <h2 className="ov-h">Se connecter</h2>
               <p className="ov-sub">Pas de compte ? <button onClick={() => ouvrir("inscription")}>Créer un compte</button></p>
               <form className="of" onSubmit={connecter}>
-                
-                {/* MODIFICATION ICI : Champ unique pour Email ou Téléphone */}
                 <div className="oc">
                   <label>Email ou Numéro de téléphone</label>
                   <input 
@@ -930,7 +897,7 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
                       onChange={e => setFConnexion({...fConnexion, motdepasse: e.target.value})}
                       autoComplete="current-password"
                     />
-                    <button type="button" className="pwd-toggle" onClick={() => setShowPwdConn(!showPwdConn)} aria-label="Afficher le mot de passe">
+                    <button type="button" className="pwd-toggle" onClick={() => setShowPwdConn(!showPwdConn)}>
                       {showPwdConn ? "🙈" : "👁️"}
                     </button>
                   </div>
@@ -943,8 +910,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-
-          {/* ── MOT DE PASSE OUBLIÉ ── */}
           {overlay === "mdp" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -960,28 +925,25 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-          {/* ── PROFIL ── */}
-          {overlay === "profil" && (
-            <div className="ov-box profil-box">
-              <button className="ov-close" onClick={fermer}>✕</button>
-              <div className="profil-user">
-                <span className="profil-nom">{profil?.full_name || "Utilisateur"}</span>
-                <span className="profil-info">{user?.email}</span>
-                <span className="profil-info">{profil?.phone_number || "—"}</span>
-              </div>
-              <div className="profil-menu">
-                <button className="profil-item" onClick={() => ouvrir("parrainage")}><span className="pi">📌</span> Lien de parrainage</button>
-                <button className="profil-item" onClick={() => ouvrir("mdp")}><span className="pi">🔒</span> Changer mot de passe</button>
-                <button className="profil-item"><span className="pi">➕</span> Ajouter un compte</button>
-                <button className="profil-item"><span className="pi">📋</span> Documentation</button>
-                <button className="profil-item" onClick={() => ouvrir("ambassadeur")}><span className="pi">🏆</span> Ambassadeur</button>
-              <button className="profil-item" onClick={() => ouvrir("update-email")}><span className="pi">📧</span> Mettre à jour l'email</button>
-                <button className="profil-item rouge" onClick={deconnecter}><span className="pi">↩</span> Déconnexion</button>
-              </div>
-            </div>
-          )}
-
-          {/* ── PARRAINAGE ── */}
+{overlay === "profil" && (
+  <div className="ov-box profil-box">
+    <button className="ov-close" onClick={fermer}>✕</button>
+    <div className="profil-user">
+      <span className="profil-nom">{profil?.full_name || "Utilisateur"}</span>
+      <span className="profil-info">{user?.email}</span>
+      <span className="profil-info">{profil?.phone_number || "—"}</span>
+    </div>
+    <div className="profil-menu">
+      <button className="profil-item" onClick={() => ouvrir("parrainage")}><span className="pi">📌</span> Lien de parrainage</button>
+      <button className="profil-item" onClick={() => ouvrir("documentation")}><span className="pi">📚</span> Documentation & Support</button>
+      <button className="profil-item" onClick={() => ouvrir("ambassadeur")}><span className="pi">🏆</span> Programme Ambassadeur</button>
+      <button className="profil-item" onClick={() => ouvrir("update-email")}><span className="pi">📧</span> Mettre à jour l'email</button>
+      
+      {/* Le simple et efficace bouton de déconnexion suffit pour changer de compte */}
+      <button className="profil-item rouge" onClick={deconnecter}><span className="pi">↩</span> Déconnexion</button>
+    </div>
+  </div>
+)}
           {overlay === "parrainage" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -994,7 +956,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-          {/* ── HISTORIQUE ── */}
           {overlay === "historique" && (
             <div className="ov-box large">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -1042,7 +1003,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-          {/* ── DÉPÔT ── */}
           {overlay === "depot" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -1072,7 +1032,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-          {/* ── RETRAIT ── */}
           {overlay === "retrait" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -1102,12 +1061,11 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-          {/* ── ACHETER (Tableau tarifaire) ── */}
           {overlay === "acheter" && (
             <div className="ov-box large">
               <button className="ov-close" onClick={fermer}>✕</button>
               <h2 className="ov-h">Acheter des barils</h2>
-              <p className="ov-sub" style={{marginBottom:"1.5rem"}}>acheter ici</p>
+              <p className="ov-sub" style={{marginBottom:"1.5rem"}}>Choisissez votre pack d'investissement</p>
               {erreur && <div className="o-err" style={{marginBottom:"1rem"}}>{erreur}</div>}
               {succes && <div className="o-ok-msg" style={{marginBottom:"1rem"}}>{succes}</div>}
               <div className="packs-grid">
@@ -1144,7 +1102,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-          {/* ── AMBASSADEUR ── */}
           {overlay === "ambassadeur" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -1253,7 +1210,6 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-                    {/* ── UPDATE EMAIL ── */}
           {overlay === "update-email" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
@@ -1269,13 +1225,118 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
             </div>
           )}
 
-        </div>
-        
-      )      }
+               {overlay === "documentation" && (
+            <div className="ov-box large">
+              <button className="ov-close" onClick={fermer}>✕</button>
+              <span className="ov-logo">Blak<span>Rock</span></span>
+              <h2 className="ov-h">Documentation & Support</h2>
+              <p className="ov-sub">Tout ce que vous devez savoir pour maîtriser la plateforme.</p>
+              
+              <div style={{ marginBottom: "2rem" }}>
+                <h3 style={{ fontSize: "1rem", fontWeight: 700, marginBottom: "0.5rem" }}>📄 Guide d'utilisation (PDF)</h3>
+                
+                {/* ✅ CORRECTION ICI : On vérifie si l'URL existe avant d'afficher l'iframe */}
+                {docData.pdf_url ? (
+                  <>
+                    <div style={{ 
+                      border: "1px solid var(--gris-clair)", 
+                      borderRadius: "8px", 
+                      overflow: "hidden", 
+                      height: "400px", 
+                      background: "var(--bg)" 
+                    }}>
+                      <iframe 
+                        src={docData.pdf_url} 
+                        width="100%" 
+                        height="100%" 
+                        style={{ border: "none" }}
+                        title="Guide BlakRock"
+                      />
+                    </div>
+                    <a 
+                      href={docData.pdf_url} 
+                      target="_blank" 
+                      rel="noopener noreferrer"
+                      style={{ 
+                        display: "inline-block", 
+                        marginTop: "0.75rem", 
+                        color: "var(--or)", 
+                        fontWeight: 600, 
+                        fontSize: "0.875rem",
+                        textDecoration: "underline"
+                      }}
+                    >
+                      ⬇️ Télécharger le PDF
+                    </a>
+                  </>
+                ) : (
+                  // Message de secours si aucun PDF n'est configuré
+                  <div style={{ 
+                    padding: "2rem", 
+                    textAlign: "center", 
+                    color: "var(--gris)", 
+                    background: "var(--bg)", 
+                    borderRadius: "8px", 
+                    border: "1px dashed var(--gris-clair)" 
+                  }}>
+                    📄 Le guide PDF n'est pas encore disponible. Veuillez contacter l'administration.
+                  </div>
+                )}
+              </div>
 
-      {/* ════════════════════════════════════════
-      INTERFACE PRINCIPALE
-      ═════════════════════════════════════════ */}
+              <div style={{ marginBottom: "2rem" }}>
+                <h3 style={{ fontSize: "1rem", fontWeight: 700, marginBottom: "0.5rem" }}>📰 Ils parlent de nous</h3>
+                <div style={{ display: "flex", flexDirection: "column", gap: "0.75rem" }}>
+                  {docData.liens && docData.liens.length > 0 ? (
+                    docData.liens.map((lien, index) => (
+                      <a 
+                        key={index}
+                        href={lien.url} 
+                        target="_blank" 
+                        rel="noopener noreferrer"
+                        style={{ 
+                          display: "flex", 
+                          alignItems: "center", 
+                          gap: "0.75rem",
+                          padding: "1rem",
+                          background: "var(--bg)",
+                          borderRadius: "8px",
+                          border: "1px solid var(--gris-clair)",
+                          transition: "all 0.15s",
+                          color: "var(--noir)",
+                          textDecoration: "none"
+                        }}
+                        onMouseEnter={(e) => e.currentTarget.style.borderColor = "var(--or)"}
+                        onMouseLeave={(e) => e.currentTarget.style.borderColor = "var(--gris-clair)"}
+                      >
+                        <span style={{ fontSize: "1.2rem" }}>🔗</span>
+                        <span style={{ fontWeight: 600, fontSize: "0.9rem" }}>{lien.titre}</span>
+                      </a>
+                    ))
+                  ) : (
+                    <p style={{ fontSize: "0.875rem", color: "var(--gris)", fontStyle: "italic" }}>Aucun article de presse pour le moment.</p>
+                  )}
+                </div>
+              </div>
+
+              <div>
+                <h3 style={{ fontSize: "1rem", fontWeight: 700, marginBottom: "0.5rem" }}>📞 Besoin d'aide ?</h3>
+                <p style={{ fontSize: "0.875rem", color: "var(--gris)", marginBottom: "1rem" }}>
+                  Notre équipe support est disponible pour répondre à toutes vos questions.
+                </p>
+                <a 
+                  href="mailto:support@blakrock.com" 
+                  className="obtn" 
+                  style={{ textAlign: "center", textDecoration: "none" }}
+                >
+                  Contacter le support
+                </a>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
       <header className="header">
         <div style={{position:"relative"}} ref={logoRef}>
           <button className="logo-btn" onClick={() => setPopupLogo(!popupLogo)}>
@@ -1364,9 +1425,7 @@ console.log("🔍 RÉPONSE BRUTE DU SERVEUR :", JSON.stringify(data, null, 2));
 
         <p className="footer-copy">© 2026 BlakRock. Tous droits réservés.</p>
       </main>
-            {/* ════════════════════════════════════════
-      BANDEAU DE NOTIFICATION DISCRET
-      ═════════════════════════════════════════ */}
+
       {showNotifBanner && (
         <div style={{
           position: "fixed",

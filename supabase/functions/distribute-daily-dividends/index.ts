@@ -38,6 +38,7 @@ Deno.serve(async (req: Request) => {
         tarif_plans:fund_share_id (id, nom, daily_income),
         profiles:user_id (fcm_token)
       `)
+
       .gt("date_fin", new Date().toISOString());
 
     if (invError) {
