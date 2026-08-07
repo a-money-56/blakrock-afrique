@@ -133,31 +133,47 @@ export default function Home() {
   const chargerProfil = async (u, token) => {
     setUser(u);
     if (!token) return;
+    
     const headers = {
       'apikey': process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY,
-      'Authorization': `Bearer ${token}`,
+      'Authorization': 'Bearer ' + token,
       'Content-Type': 'application/json',
     };
     const base = process.env.NEXT_PUBLIC_SUPABASE_URL + '/rest/v1';
 
     try {
-      const pRes = await fetch(`${base}/profiles?select=*&id=eq.${u.id}`, { headers });
+      const pRes = await fetch(base + '/profiles?select=*&id=eq.' + u.id, { headers });
       const pData = await pRes.json();
       setProfil(Array.isArray(pData) ? pData[0] || null : null);
 
-      const bRes = await fetch(`${base}/user_balances?select=balance&user_id=eq.${u.id}`, { headers });
+      const bRes = await fetch(base + '/user_balances?select=balance&user_id=eq.' + u.id, { headers });
       const bData = await bRes.json();
       setSolde(Array.isArray(bData) ? bData[0]?.balance || 0 : 0);
 
-      const iRes = await fetch(`${base}/investments?select=units_held&user_id=eq.${u.id}`, { headers });
+      const iRes = await fetch(base + '/investments?select=units_held&user_id=eq.' + u.id, { headers });
       const iData = await iRes.json();
-      setBarils(Array.isArray(iData) ? iData.reduce((acc, i) => acc + Number(i.units_held), 0) : 0);
+      setBarils(Array.isArray(iData) ? iData.reduce(function(acc, i) { return acc + Number(i.units_held); }, 0) : 0);
 
-      const tRes = await fetch(`${base}/transactions?select=*&user_id=eq.${u.id}&order=created_at.desc&limit=20`, { headers });
+      const tRes = await fetch(base + '/transactions?select=*&user_id=eq.' + u.id + '&order=created_at.desc&limit=100', { headers });
       const tData = await tRes.json();
-      setTransactions(Array.isArray(tData) ? tData : []);
+      
+      let filteredTransactions = [];
+      if (Array.isArray(tData)) {
+        filteredTransactions = tData.filter(function(t) {
+          if (t.status === 'completed' || t.status === 'failed' || t.status === 'cancelled') {
+            return true;
+          }
+          if (t.status === 'pending' && (t.type === 'withdrawal' || t.type === 'share_purchase')) {
+            return true;
+          }
+          return false;
+        });
+      }
+      
+      // On limite l'affichage final à 35 lignes maximum
+      setTransactions(filteredTransactions.slice(0, 35));
     } catch (err) {
-      console.error("Erreur chargement données:", err);
+      console.error("Erreur chargement donnees:", err);
     }
   };
 
