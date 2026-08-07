@@ -9,8 +9,7 @@ Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: corsHeaders });
 
   try {
-    // 🛡️ On force la devise à "XAF" ici pour garantir que CinetPay (Cameroun) l'accepte
-    const { amount, fund_share_id, description = "Investissement BlakRock" } = await req.json();
+    const { amount, fund_share_id, description = "Investissement BlakRock", telephone } = await req.json();
     const currency = "XAF"; 
 
     if (!amount || Number(amount) <= 0) {
@@ -38,11 +37,11 @@ Deno.serve(async (req: Request) => {
       Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!
     );
 
-    const { data: profil } = await supabaseAdmin.from("profiles").select("full_name, phone_number").eq("id", user.id).single();
+    const { data: profil } = await supabaseAdmin.from("profiles").select("full_name").eq("id", user.id).single();
 
     const transactionId = `BLK-${Date.now()}-${Math.floor(Math.random() * 9999)}`;
 
-    // 1. Enregistrer la transaction en attente dans Supabase
+    // 1. Enregistrer la transaction en attente
     const { data: insertedTx, error: insertError } = await supabaseAdmin
       .from("transactions")
       .insert({
@@ -60,24 +59,24 @@ Deno.serve(async (req: Request) => {
       .single();
 
     if (insertError) {
-      console.error("❌ ERREUR D'INSERTION:", insertError.message);
-      return new Response(JSON.stringify({ error: "Erreur création transaction", details: insertError.message }), { status: 500, headers: corsHeaders });
+      return new Response(JSON.stringify({ error: "Erreur création transaction" }), { status: 500, headers: corsHeaders });
     }
 
-    // 🛡️ 2. FORMATAGE DU TÉLÉPHONE
-    let rawPhone = profil?.phone_number || "";
-    let cleanPhone = String(rawPhone).replace(/\D/g, '');
-
+    // 2. VÉRIFICATION STRICTE DU TÉLÉPHONE (SANS NUMÉRO DE TEST)
+    const cleanPhone = String(telephone || "").replace(/\D/g, '');
     if (!cleanPhone.startsWith("237") || cleanPhone.length !== 12) {
-        cleanPhone = "237699990700"; // Numéro de test officiel CinetPay pour succès immédiat au Cameroun
-        console.log("⚠️ Numéro invalide ou manquant. Bascule sur le numéro de test CinetPay: +237699990700");
+        await supabaseAdmin.from("transactions").update({ status: "failed" }).eq("id", insertedTx.id);
+        return new Response(JSON.stringify({ error: "Numéro de téléphone invalide. Format attendu : 237 suivi de 9 chiffres." }), { status: 400, headers: corsHeaders });
     }
     const formattedPhone = `+${cleanPhone}`;
-    console.log(`📱 Téléphone préparé: ${formattedPhone}`);
 
-    // 3. Appel au VPS (Pont de paiement)
-    const vpsIp = "137.74.168.229"; 
-    const bridgeSecret = "Supabase_VPS_ovh_secret_2026"; 
+    // 3. Appel au VPS avec le secret sécurisé
+    const vpsIp = Deno.env.get("VPS_IP_ADDRESS") || "137.74.168.229"; 
+    const bridgeSecret = Deno.env.get("VPS_BRIDGE_SECRET"); 
+
+    if (!bridgeSecret) {
+        return new Response(JSON.stringify({ error: "Erreur de configuration serveur" }), { status: 500, headers: corsHeaders });
+    }
 
     const vpsResponse = await fetch(`http://${vpsIp}:3001/initiate`, {
       method: "POST",
@@ -87,7 +86,7 @@ Deno.serve(async (req: Request) => {
       },
       body: JSON.stringify({
         amount: Number(amount),
-        currency: "XAF", // ✅ CORRECTION ICI : Ajout des guillemets autour de "XAF"
+        currency: "XAF",
         merchant_transaction_id: transactionId,
         client_email: user.email || "client@blakrock.com",
         client_first_name: profil?.full_name?.split(" ")[0] || "Client",
@@ -100,29 +99,18 @@ Deno.serve(async (req: Request) => {
     const vpsData = await vpsResponse.json();
 
     if (!vpsResponse.ok || !vpsData.success) {
-      console.error("❌ Erreur VPS Bridge:", vpsData);
       await supabaseAdmin.from("transactions").update({ status: "failed" }).eq("id", insertedTx.id);
-      return new Response(JSON.stringify({ error: "Erreur passerelle de paiement", details: vpsData.error || vpsData }), { status: 502, headers: corsHeaders });
+      return new Response(JSON.stringify({ error: "Erreur passerelle de paiement" }), { status: 502, headers: corsHeaders });
     }
 
-    // 4. Sauvegarder le notify_token renvoyé par le VPS
-    await supabaseAdmin
-      .from("transactions")
-      .update({ notify_token: vpsData.notify_token })
-      .eq("id", insertedTx.id);
-
-    console.log("✅ Paiement initialisé via VPS. URL:", vpsData.payment_url);
+    await supabaseAdmin.from("transactions").update({ notify_token: vpsData.notify_token }).eq("id", insertedTx.id);
 
     return new Response(
-      JSON.stringify({ 
-        payment_url: vpsData.payment_url, 
-        transaction_id: transactionId 
-      }),
+      JSON.stringify({ payment_url: vpsData.payment_url, transaction_id: transactionId }),
       { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
 
   } catch (error: any) {
-    console.error("❌ Erreur inattendue initiate-payment:", error);
     return new Response(JSON.stringify({ error: "Erreur serveur: " + error.message }), { status: 500, headers: corsHeaders });
   }
 });

@@ -30,7 +30,7 @@ export default function Home() {
   const [showParrainage, setShowParrainage] = useState(false);
   const [fConnexion, setFConnexion] = useState({ identifiant: "", motdepasse: "" });
   const [fMdp, setFMdp] = useState({ email: "" });
-  const [fDepot, setFDepot] = useState({ montant: "", moyen: "" });
+const [fDepot, setFDepot] = useState({ montant: "", moyen: "", telephone: "" });
   const [fRetrait, setFRetrait] = useState({ montant: "", moyen: "", numero: "" });
   const [fAmbassadeur, setFAmbassadeur] = useState({ 
     nom: "", anniversaire: "", sexe: "", pays: "", ville: "", 
@@ -541,7 +541,7 @@ export default function Home() {
 
   const initierPaiement = async () => {
     setErreur("");
-    if (!fDepot.montant || !fDepot.moyen) { setErreur("Remplissez tous les champs."); return; }
+    if (!fDepot.montant || !fDepot.moyen || !fDepot.telephone) { setErreur("Veuillez remplir le montant, le moyen et le numéro de téléphone."); return; }
     if (Number(fDepot.montant) < 2000) { setErreur("Montant minimum : 2 000 FCFA."); return; }
 
     setChargement(true);
@@ -569,6 +569,7 @@ export default function Home() {
             amount: Number(fDepot.montant),
             currency: "XAF",
             description: `Dépôt BlakRock — ${fDepot.moyen}`,
+            telephone: fDepot.telephone,
           }),
         }
       );
@@ -1019,7 +1020,7 @@ export default function Home() {
             </div>
           )}
 
-          {overlay === "depot" && (
+                    {overlay === "depot" && (
             <div className="ov-box">
               <button className="ov-close" onClick={fermer}>✕</button>
               <span className="ov-logo">Blak<span>Rock</span></span>
@@ -1027,12 +1028,19 @@ export default function Home() {
               <p className="ov-sub">Choisissez votre moyen de paiement</p>
               <div className="of">
                 <div className="oc"><label>Montant (FCFA)</label><input type="number" placeholder="Ex: 10 000" min="2000" value={fDepot.montant} onChange={e => setFDepot({...fDepot, montant: e.target.value})} /></div>
+                
+                {/* CHAMP TÉLÉPHONE OBLIGATOIRE */}
+                <div className="oc">
+                  <label>Numéro de téléphone pour le paiement *</label>
+                  <input type="tel" placeholder="Ex: 2376XXXXXXXX" value={fDepot.telephone} onChange={e => setFDepot({...fDepot, telephone: e.target.value})} />
+                </div>
+
                 <div className="moyens-grid">
                   {[
                     {id:"momo", ico:"📱", img:"/img/payment/mtn-momo.svg", nom:"MTN MoMo"},
                     {id:"om", ico:"🟠", img:"/img/payment/orange-money.svg", nom:"Orange Money"},
                     {id:"wave", ico:"🌊", img:"/img/payment/wave.svg", nom:"Wave"},
-                    {id:"card", ico:"💳", img:"/img/payment/card.svg", nom:"Carte"},
+                    {id:"card", ico:"", img:"/img/payment/card.svg", nom:"Carte"},
                   ].map(m => (
                     <button key={m.id} className={`moyen-btn ${fDepot.moyen===m.id?"selected":""}`} onClick={() => setFDepot({...fDepot, moyen: m.id})}>
                       <span className="moyen-ico">{m.img ? <img src={m.img} alt={m.nom} className="moyen-img" /> : m.ico}</span>{m.nom}
